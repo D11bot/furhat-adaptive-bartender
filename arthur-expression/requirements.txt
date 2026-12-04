@@ -1,0 +1,14 @@
+# Kaggle experiment cells (kaggle/*.py). Kaggle's default image already has most of these.
+torch
+transformers>=4.56      # DINOv3 (model_type "dinov3_vit")
+huggingface_hub
+scikit-learn
+numpy
+pandas
+opencv-python
+pillow
+matplotlib
+tqdm
+hsemotion-onnx
+onnxruntime
+# system: ffmpeg (used to re-encode the recordings to 8 fps clips)
