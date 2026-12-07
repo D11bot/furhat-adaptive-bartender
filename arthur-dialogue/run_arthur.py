@@ -42,7 +42,7 @@ def keyboard(perception, robot, utterances, stop, live, traj, camera_on):
             label = (line.split(maxsplit=1) + ["none"])[1]
             perception.set("no_face" if label == "none" else label)
             label = perception.read().label
-            print(f"  [face -> {label}]")
+            print(f"  [face: {label}]")
             if traj is not None:   # fake emotion row, so the CSV looks like a webcam session
                 traj.push(live.EmotionState(label=label, raw_label=label, margin=2.0, n_frames=16, t=time.monotonic()))
         elif line == "/voice":
@@ -68,11 +68,12 @@ def main(argv=None):
                     help="with --llm gemini: also reword every scripted line (slower; off = only greeting + understanding)")
     ap.add_argument("--log-dir", default="logs")
     ap.add_argument("--idle-every", type=float, default=20.0)
+    ap.add_argument("--verbose", action="store_true", help="print every gesture and every log event")
     args = ap.parse_args(argv)
 
     cfg = Config(adaptive=args.adaptive == "on", idle_gesture_every_s=args.idle_every,
                  llm_rephrase=args.llm_rephrase == "on")
-    log = EventLog(adaptive=cfg.adaptive, log_dir=args.log_dir, echo=True)
+    log = EventLog(adaptive=cfg.adaptive, log_dir=args.log_dir, echo=args.verbose)
 
     live = try_arthur_live()
     traj = None
@@ -101,7 +102,7 @@ def main(argv=None):
         robot = FurhatRobot(args.furhat, args.auth_key, ssml=args.ssml)
         robot.inject_voice = lambda: None      # Furhat hears real voices itself
     else:
-        robot = ConsoleRobot(listen_fn=listen)
+        robot = ConsoleRobot(listen_fn=listen, verbose=args.verbose)
 
     phraser = None
     if args.llm == "gemini":
@@ -115,6 +116,7 @@ def main(argv=None):
 
     print("Arthur is running. " + __doc__[__doc__.index("Keyboard"):])
     print(f"Condition: {'adaptive' if cfg.adaptive else 'baseline'} | logs: {args.log_dir}/{log.session_id}.csv/.jsonl")
+    print("Arthur is waiting for a guest. Start with e.g.  /face happy   (then just type what the guest says)\n")
     try:
         arthur.run()
     except KeyboardInterrupt:

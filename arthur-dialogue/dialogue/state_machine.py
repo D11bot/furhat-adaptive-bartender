@@ -173,7 +173,7 @@ class Arthur:
                 if now >= next_idle:
                     g = pick_idle(self.rng, self._last_idle)
                     self._last_idle = g.name
-                    self.robot.gesture(g)
+                    self.robot.gesture(g, idle=True)
                     self.log.log_event("idle", g.name)
                     next_idle = now + self._idle_interval()
 

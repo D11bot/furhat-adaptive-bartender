@@ -10,12 +10,18 @@ from .gestures import G
 
 
 class ConsoleRobot:
-    """Prints what Furhat would do. Customer input comes from a callback (keyboard or test script)."""
+    """Prints what Furhat would do. Customer input comes from a callback (keyboard or test script).
 
-    def __init__(self, listen_fn: Optional[Callable[[float], str]] = None, out=print):
+    verbose=False (default): one line per Arthur turn, gestures in brackets, idle expressions hidden,
+    so typing in the terminal is not interrupted every 20 s.
+    """
+
+    def __init__(self, listen_fn: Optional[Callable[[float], str]] = None, out=print, verbose: bool = False):
         self._listen_fn = listen_fn or (lambda timeout: input("  you> "))
         self._voice = False
         self.out = out
+        self.verbose = verbose
+        self._pending_gestures = []
         self.said = []        # for tests
         self.rates = []
         self.gestures = []    # for tests
@@ -23,12 +29,17 @@ class ConsoleRobot:
     def say(self, text: str, rate: float = 1.0) -> None:
         self.said.append(text)
         self.rates.append(rate)
-        tag = f" (rate {rate:.2f})" if abs(rate - 1.0) > 1e-6 else ""
-        self.out(f"Arthur{tag}: {text}")
+        tag = f" [{', '.join(self._pending_gestures)}]" if self._pending_gestures and not self.verbose else ""
+        self._pending_gestures = []
+        speed = f" (rate {rate:.2f})" if self.verbose and abs(rate - 1.0) > 1e-6 else ""
+        self.out(f"\nArthur{tag}{speed}: {text}\n")
 
-    def gesture(self, g: G) -> None:
+    def gesture(self, g: G, idle: bool = False) -> None:
         self.gestures.append(g.name)
-        self.out(f"  *{g.name}* (intensity {g.intensity:.1f}, duration {g.duration:.1f})")
+        if self.verbose:
+            self.out(f"  *{g.name}* (intensity {g.intensity:.1f}, duration {g.duration:.1f})")
+        elif not idle:
+            self._pending_gestures.append(g.name)
 
     def attend_user(self) -> None:
         pass
@@ -92,7 +103,7 @@ class FurhatRobot:
             text = f'<prosody rate="{int(rate * 100)}%">{text}</prosody>'
         self.client.request_speak_text(text, wait=True, abort=True)
 
-    def gesture(self, g: G) -> None:
+    def gesture(self, g: G, idle: bool = False) -> None:
         self.client.request_gesture_start(name=g.name, intensity=g.intensity, duration=g.duration, wait=False)
 
     def attend_user(self) -> None:
