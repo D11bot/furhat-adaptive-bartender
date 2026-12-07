@@ -6,7 +6,7 @@ I built the facial expression module for Arthur, our virtual Furhat bartender. I
 
 I trained the first classifier on 901 synthetic faces from DiffusionFER. I kept the DINOv3 ViT-S/16 backbone frozen and pooled its patch features over four regions of each face. I also tried training with FER2013 images and adding labelled webcam frames from another participant. These runs changed which expressions the model confused, with little overall gain. The HSEmotion model used an EfficientNet-B0 trained on AffectNet. I evaluated its pretrained weights directly.
 
-I used recordings from P01 and P03 for webcam validation. Each participant completed 15 prompted trials. A rater looked at stills with the prompt hidden and recorded the expression they saw. I included a trial when the rater gave one clear label that matched the prompt. All 30 validation trials met that rule.
+I used recordings from P01 and P03 for webcam validation. Each participant completed 15 prompted trials. I rated stills from each trial without seeing the prompt, and I kept a trial when my label matched the prompt. All 30 validation trials met that rule.
 
 Each prompt lasted about four seconds. I skipped the first second, aligned the face using YuNet's eye landmarks, and averaged the classifier scores over the remaining frames with one detected face. For experiments that trained on webcam frames, I held out one participant at a time.
 
@@ -21,7 +21,7 @@ The five expressions used in the bartender dialogue are neutral, happy, sad, sur
 
 HSEmotion reached a trial-level macro-F1 of 0.97. Its one mismatch was an angry prompt classified as sad. I chose HSEmotion for the live tracker and used these validation recordings to decide when Arthur should return `unclear`.
 
-I also inspected how the four face regions contributed to the DINOv3 scores. For one participant, the scores changed little when the prompted expression changed. I checked the effect of cropping and, with HSEmotion, tried a neutral-trial adjustment and a second classifier fitted to the output scores. The original pretrained model had the best overall result in this comparison.
+When I looked at the DINOv3 scores for each face region, they barely changed when one participant changed expression. I also tried adjusting HSEmotion with each person's neutral trials and fitting a small classifier on its scores, but neither beat the plain pretrained model.
 
 ## When Arthur returns `unclear`
 
@@ -38,18 +38,29 @@ For the live tracker I replayed the recordings with windows of 1.5, 2 and 3 seco
 
 ## Webcam test results
 
-After choosing the settings on P01 and P03, I tested HSEmotion on recordings from P04, P16, P40 and P41. Each participant completed 15 prompted trials, three for each of the five expressions. I skipped the first second of each trial and averaged the scores from frames with one detected face. I compared each prediction with the trial prompt.
+After choosing the settings on P01 and P03, I tested HSEmotion on recordings from P04, P16, P40 and P41. Each participant completed 15 prompted trials, three for each of the five expressions. I skipped the first second of each trial and averaged the scores from frames with one detected face. I compared each prediction with the trial prompt. I haven't rated these clips by eye yet, so a trial counts as correct when the prediction matches the prompt.
 
-| Minimum score gap | Coverage (labelled / all) | Correct / all trials | Correct / labelled trials |
-|---|---:|---:|---:|
-| 0 | 60/60 (100%) | 49/60 (81.67%) | 49/60 (81.67%) |
-| 1.0 | 42/60 (70.00%) | 41/60 (68.33%) | 41/42 (97.62%) |
+| Minimum gap | Trials with a label | Correct among all trials | Correct among labelled trials |
+|---:|---:|---:|---:|
+| 0 | 60/60 (100%) | 49/60 (81.7%) | 49/60 (81.7%) |
+| 1.0 | 42/60 (70.0%) | 41/60 (68.3%) | 41/42 (97.6%) |
 
-At a minimum gap of 1.0, the tracker returned `unclear` on 18 trials. It labelled all 12 happy trials and all 12 surprise trials correctly. Of the 12 angry prompts, eight returned `unclear`, three returned `angry` and one returned `sad`. That last trial was the only mismatch among the 42 trials that received a label. The [results guide](results/README.md#reading-the-group-comparison) shows how the same measures were calculated for our full group comparison.
+At a minimum gap of 1.0, the tracker returned `unclear` on 18 trials. It labelled all 12 happy trials and all 12 surprise trials correctly. Of the 12 angry prompts, eight returned `unclear`, three returned `angry` and one returned `sad`. That last trial was the only mismatch among the 42 trials that received a label.
+
+### Group comparison
+
+Our group spreadsheet compares methods on all seven recordings, with 15 prompted trials each. These 105 trials include P01 and P03, which I used to choose the settings, and P02, so they are a comparison across the group rather than a clean test. I added the counts across recordings before calculating the percentages.
+
+| Minimum gap | Trials with a label | Correct among all trials | Correct among labelled trials |
+|---:|---:|---:|---:|
+| 0 | 105/105 (100%) | 82/105 (78.1%) | 82/105 (78.1%) |
+| 1.0 | 76/105 (72.4%) | 71/105 (67.6%) | 71/76 (93.4%) |
+
+A spreadsheet cell such as `10/11` means that the tracker gave a label on 11 of that recording's 15 trials and 10 of those labels matched the prompt.
 
 ### What I learned from our recordings
 
-Thank you to my teammates for volunteering to record these clips for Arthur. Watching them helped me notice how much I rely on small details to read an expression. Lighting can make a change around the eyes harder to see, hair can hide a slight lift of an eyebrow, and facial hair can make a small movement at the corner of the mouth less visible.
+Thank you to my teammates for volunteering to record these clips for Arthur. Watching them helped me notice how much I rely on small details to read an expression. Lighting, hair and small differences between faces all changed how easy an expression was to see.
 
 Sometimes I could see an expression change and still find it hard to choose a label. It made me wonder what a model can learn from a single label when the movement itself is hard for a person to interpret. That's one reason I like giving Arthur the option to return `unclear` and ask the guest how they feel.
 
@@ -75,7 +86,7 @@ For a dialogue integration, `EmotionTracker.update(frame)` returns an `EmotionSt
 
 ## Repeating the experiments
 
-I ran the scripts as Kaggle notebook cells. The numbered blocks in the setup file share a kernel with the later comparisons. The new-recordings experiment can start in a fresh kernel.
+I ran the scripts as Kaggle notebook cells. I ran files 10 to 43 in order in one Kaggle kernel. Files 50 and 51 run in a fresh kernel.
 
 | Experiment files | What I used them for |
 |---|---|
@@ -85,11 +96,12 @@ I ran the scripts as Kaggle notebook cells. The numbered blocks in the setup fil
 | `40_phase4_D2_…`, `41_phase4_D3_results_bundle.py` | Compare HSEmotion configurations, test uncertainty thresholds and export result tables. |
 | `42_phase4_D4fix_…`, `43_phase4_D4_…` | Reload the DINOv3 backbone when needed, compare the models on the same trials and replay the live windows. |
 | `50_phase5_new_recordings.py` | Apply the live settings to additional recordings. With segment annotations, the script scores trials against their prompts and prepares rating sheets. With video alone, it produces a timeline of predictions. |
+| `51_phase5_tau_sweep.py` | Show how the minimum gap changes coverage and accuracy on the new recordings, using the table from file 50. |
 
 The synthetic experiments use the `DiffusionEmotion_S` images and their `dataset_sheet.csv`. The FER2013 comparison uses the Kaggle dataset `msambare/fer2013`. Webcam runs use a video paired with `arthur_meeting_<PID>.json`, which records the prompt, trial and segment times. The validation step reads completed `rating_key*.csv` files. For DINOv3, set `HF_TOKEN` in Kaggle Secrets for an account with access to the weights. The experiment dependencies are listed in `requirements.txt`, and the video conversion uses FFmpeg.
 
-I kept the volunteer recordings and face crops in the private evaluation workspace. The public repository contains the code and this summary. The [results guide](results/README.md) lists the tables the scripts generate. The [archive](archive/README.md) describes the earlier detector and classifier experiments.
+I kept the volunteer recordings and face crops in the private evaluation workspace. The public repository contains the code and this summary. The [results guide](results/README.md) explains the tables the scripts write and their columns. The [archive](archive/README.md) describes the earlier detector and classifier experiments.
 
 ## User study
 
-I prepared an analysis script for the planned comparison of adaptive and baseline conversations. Running `python study/study_analysis.py --template sessions.csv` creates a template with two example rows. With completed session data, `python study/study_analysis.py sessions.csv` summarises the pre- and post-session SAM ratings, four questionnaire items, drink recommendation responses and session logs. It reports group means, target checks and two-sided Mann–Whitney U tests for eligible measures. It writes the group comparisons to `study_results.csv` and `study_summary.md`.
+I prepared an analysis script for our planned within-subject study. Each participant talks to Arthur twice, once with the adaptive dialogue and once with the baseline, and half of them start with each version. Running `python study/study_analysis.py --template sessions.csv` creates a template with one row per participant and session. With completed session data, `python study/study_analysis.py sessions.csv` pairs the two sessions of each participant and summarises the pre- and post-session SAM ratings, four questionnaire items, drink recommendation responses and session logs. It reports the mean of each condition, the mean paired difference, the target checks and two-sided Wilcoxon signed-rank tests. It writes the results to `study_results.csv` and `study_summary.md`.

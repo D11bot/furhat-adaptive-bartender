@@ -1,6 +1,8 @@
 # Experiment outputs
 
-I used the Phase 4 scripts to compare classifiers on synthetic images and on webcam trials. This directory documents the tables produced by those scripts. The [module README](../README.md) reports validation on 30 trials from P01 and P03 and [test results on 60 prompted trials](../README.md#webcam-test-results) from P04, P16, P40 and P41.
+The experiment scripts write their tables to `/kaggle/working/` during a run. I don't commit them to this repository, and the [module README](../README.md) reports the results. This page explains what each file contains so the tables are easier to read.
+
+## Phase 4: validation (files 40 to 43)
 
 | Generated file | Contents |
 |---|---|
@@ -11,20 +13,16 @@ I used the Phase 4 scripts to compare classifiers on synthetic images and on web
 | `04_heldout_diffusionemotion_test.csv` | DINOv3 and HSEmotion results on the held-out synthetic images. |
 | `05_dino_vs_hsemotion_same_trials.csv`, `05b_dino_vs_hsemotion_prf.csv` | DINOv3 and HSEmotion results on the same validated five-class webcam task. |
 | `06_live_window_tau_sweep.csv` | Coverage and accuracy among labelled windows for each window length and threshold. |
+| `06b_live_window_decisions.csv` | One row per replayed live window, with its top class, margin and whether it matched the prompt. |
 | `per_trial_*.csv` | The prompt, predicted class, score margin and validity flag for each trial. |
 
-For the new-recordings test, Phase 5 writes `summary_new_persons.csv` with one row per participant. The `person` column records the participant code. The `mode` column distinguishes prompted trials from video timelines. For prompted trials the script also writes `per_trial_new_persons.csv`. I used `correct_vs_prompt` to count five-class matches across all trials, `decided` to count trials that received a label, and `correct_if_decided` to count matches among those labelled trials.
+## Phase 5: new recordings (files 50 and 51)
 
-I used numbered rating sheets to compare the visible expression with the prompt. The corresponding `rating_key*.csv` files link each item to a participant code, trial, prompt and rater response. Face images and the sheets displaying them stay in the private evaluation workspace.
+| Generated file | Contents |
+|---|---|
+| `summary_new_persons.csv` | One row per participant. The `mode` column separates prompted trials from video timelines. |
+| `per_trial_new_persons.csv` | One row per prompted trial. `raw` is the top class and `margin` is the gap to the second class. `correct_vs_prompt` marks a top class that matches the prompt, `decided` marks a trial with a label at the minimum gap of 1.0, and `correct_if_decided` marks a labelled trial that matches the prompt. |
+| `tau_sweep.csv` | Coverage and accuracy among labelled trials for each minimum gap, overall and for each participant. |
+| `rating_key*.csv` | Links each numbered rating-sheet item to a participant code, trial and prompt, with a column for my rating. |
 
-## Reading the group comparison
-
-Our group spreadsheet includes seven recordings with 15 prompted trials each. This gives 105 trials in the full comparison. The separate webcam test in the module guide uses four of those recordings and has 60 trials. Here are the results for my YuNet-aligned HSEmotion tracker with five expression labels.
-
-| Spreadsheet measure | Minimum gap 0 | Minimum gap 1.0 |
-|---|---:|---:|
-| Coverage (trials with an expression label / all trials) | 105/105 (100%) | 76/105 (72.38%) |
-| Correct / all trials, counting `unclear` as a miss | 82/105 (78.10%) | 71/105 (67.62%) |
-| Correct / trials with an expression label | 82/105 (78.10%) | 71/76 (93.42%) |
-
-For example, a cell showing `10/11` means that the tracker gave a label on 11 of that recording's 15 trials, and 10 of the 11 labels matched the prompt. I added the counts across recordings before calculating the percentages.
+The rating sheets show face images, so they stay in the private evaluation workspace with the recordings and face crops.
