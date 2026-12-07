@@ -20,7 +20,15 @@ class Config:
     customer_left_s: float = 5.0             # no face for this long -> short goodbye, back to S0
     silence_s: float = 8.0                   # silence timeout per listening turn
     offscript_max_turns: int = 2             # steer back within two turns, then force the transition
+    after_farewell_max_s: float = 30.0       # after the goodbye, wait at most this long for the customer to go
+
+    # S5-S6
+    drink_pause_s: float = 4.0               # short pause after serving before the check-back
+    max_drinks: int = 3                      # study budget: three tokens per participant
+    max_jokes: int = 4                       # joke slots per visit
+    joke_smile_window_s: float = 5.0         # bandit reward: smile within 5 s
 
     # LLM
     llm_timeout_s: float = 3.0               # no answer in time -> scripted seed line
     llm_enabled: bool = True
+    llm_rephrase: bool = True                # let the LLM reword every scripted line (seed = fallback)

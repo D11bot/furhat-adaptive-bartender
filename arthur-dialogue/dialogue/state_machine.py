@@ -3,18 +3,31 @@
 The script leads: this class decides the state, the allowed humour and the
 allowed actions. The phraser (LLM) only words the reply.
 
-Implemented so far: S0 Wait, S1 Greeting, "customer leaves" handler.
+States: S0 Wait, S1 Greeting, S2 Check-in, S3 Order, S4 Recommend, S5 Serve,
+S6 Check-back, S7 Farewell. Global handlers run inside every customer turn
+(get_answer) and return to the state they interrupted.
 """
 import random
 import time
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Dict, List, Optional
 
-from . import lines
+from . import lines, menu
 from .config import Config
 from .events import EventLog
-from .gestures import BASELINE_STYLE, G, is_allowed, pick_idle, style_for
-from .moods import CONFIDENT, NO_FACE, UNCLEAR, Mood, Reading, policy_for
+from .gestures import BASELINE_STYLE, G, backchannel, is_allowed, pick_idle, style_for
+from .humour import JOKE_LANDED, JOKE_MISSED, HumourBandit
+from .moods import ABSURD, CONFIDENT, NO_FACE, PUNS, SELF_IRONY, TEASING, UNCLEAR, Mood, Reading, policy_for
+from .nlu import NLU, RuleNLU
+from .offscript import FORCE, STEER, OffScriptTracker
+
+
+class CustomerLeft(Exception):
+    """No face for customer_left_s seconds."""
+
+
+class VisitEnded(Exception):
+    """Goodbye, safety text or polite end: the visit is over, Arthur already said the last line."""
 
 
 @dataclass
@@ -26,6 +39,28 @@ class Visit:
     greeting_style: str = ""
     open_question: str = ""                # question Arthur ended his last turn with
     history: List[dict] = field(default_factory=list)
+    face_seen: bool = False
+    cautious: bool = False                 # face and words disagree: no teasing, no upsell
+    humour_off: bool = False               # mood dropped (after a joke): no more humour this visit
+    light_humour: bool = False             # sad/angry customer smiled: puns and self-irony unlocked
+    smile_noted: bool = False
+    positive_signal: bool = False          # smile or positive words (allows the neutral upsell)
+    occasion: str = "none"
+    prefs: Dict[str, object] = field(default_factory=dict)
+    driving: bool = False
+    drinks: List[str] = field(default_factory=list)
+    order: Optional[str] = None            # drink to serve in S5
+    pending: Optional[str] = None          # recommended drink waiting for yes / no
+    declines: int = 0
+    alcohol_suggestions: int = 0
+    upsell_for: List[str] = field(default_factory=list)   # drinks after which an upsell was offered
+    jokes: int = 0
+    jokes_used: set = field(default_factory=set)
+    joke_missed_in: Optional[str] = None
+    last_was_joke: bool = False
+    rude: int = 0
+    prompted: bool = False                 # the order question was already asked
+    recommended_once: bool = False
 
 
 class Arthur:
@@ -45,6 +80,9 @@ class Arthur:
         self.visit = Visit()
         self._last_idle: Optional[str] = None
         self.stop_event = None          # optional threading.Event, set it to stop run()
+        self.nlu = RuleNLU()
+        self.bandit = HumourBandit(self.rng)
+        self.offscript = OffScriptTracker(log, self.cfg.offscript_max_turns)
 
     # ------------------------------------------------------------ helpers
     def _should_stop(self, until: Optional[float]) -> bool:
@@ -69,18 +107,24 @@ class Arthur:
     # ------------------------------------------------------------ main loop
     def run(self, max_visits: Optional[int] = None, until: Optional[float] = None) -> None:
         visits = 0
+        handlers = {"S1": self.s1_greeting, "S2": self.s2_checkin, "S3": self.s3_order, "S4": self.s4_recommend,
+                    "S5": self.s5_serve, "S6": self.s6_checkback, "S7": self.s7_farewell}
         while max_visits is None or visits < max_visits:
             if self._should_stop(until):
                 return
             if self.state == "S0":
-                nxt = self.s0_wait(until=until)
-                if nxt is None:
+                if self.s0_wait(until=until) is None:
                     return
-            elif self.state == "S1":
-                self.s1_greeting()
-            else:
-                # S2-S7 are the next iteration. Until then: wait until the customer leaves.
-                self.wait_until_customer_leaves(until=until)
+                continue
+            try:
+                handlers[self.state]()
+            except CustomerLeft:
+                self._say(lines.CUSTOMER_LEFT)
+                self.log.log_event("customer_left", self.state)
+                self._goto("S0")
+            except VisitEnded:
+                self.wait_until_customer_leaves(until=until, say_goodbye=False)
+            if self.state == "S0":
                 visits += 1
 
     # ------------------------------------------------------------ S0 Wait
@@ -241,21 +285,672 @@ class Arthur:
         self.log.log_event("fallback", reason, state="S1")
         return welcome, question, None, "seed"
 
+    # ================================================================ S2 Check-in
+    def s2_checkin(self) -> str:
+        """The customer answers the greeting question. Their words decide the branch (max. 2 turns)."""
+        prev = self.visit.mood if self.cfg.adaptive else None
+        nlu = self.get_answer("S2", self.visit.open_question)
+        if nlu.intent == "forced":
+            return self._goto("S3")
+        self.visit.occasion = nlu.occasion if nlu.occasion != "none" else self.visit.occasion
+        conflict = self._fuse(nlu)
+        s = nlu.sentiment
+
+        if not self.cfg.adaptive:                                   # baseline: neutral table only
+            key = "neutral_short" if nlu.short else ("neutral_negative" if s == "negative" else "neutral_positive")
+            return self._to_order(lines.S2[key], strategy="checkin:neutral")
+
+        if conflict:                                                # smiling face, negative words (T08)
+            self._say_line(lines.S2["conflict"], gesture=G("Nod", 0.4, 1.4))
+            self.log.log_event("strategy", "checkin:conflict")
+            nlu2 = self.get_answer("S2", "Brave face, or good riddance?")
+            if nlu2.sentiment == "positive" or "riddance" in nlu2.text.lower():
+                self._set_mood(Mood.HAPPY, "words")
+                return self._to_order(lines.S2["conflict_riddance"])
+            self._set_mood(Mood.SAD, "words")
+            return self._to_order(lines.S2["conflict_brave"])
+
+        if prev == Mood.SAD:
+            self.log.log_event("strategy", "comfort")
+            if nlu.short or s == "positive":                          # "I'm fine, really." (T09)
+                return self._offer(menu.MENU["Warm Hug"], lines.S2["sad_fine"] + " " + lines.S2["sad_offer"])
+            if nlu.intent in ("order", "preference", "accept", "unsure") or "warm" in nlu.text.lower():
+                return self._offer(menu.MENU["Warm Hug"], lines.S2["sad_drink"] + " " + lines.S2["sad_offer"])
+            return self._offer(menu.MENU["Warm Hug"], lines.S2["sad_talk"] + " " + lines.S2["sad_offer"])  # T04
+
+        if prev == Mood.HAPPY:
+            if s == "negative":                                     # face no longer happy -> apologise, ask
+                self._say_line(lines.S2["happy_negative"])
+                self.log.log_event("strategy", "checkin:apology")
+                nlu2 = self.get_answer("S2", "Want to tell me, or shall I just make you something nice?")
+                self._fuse(nlu2)
+                return self._offer(menu.MENU["Warm Hug"], lines.S2["sad_talk"] + " " + lines.S2["sad_offer"]) \
+                    if self.visit.mood == Mood.SAD else self._to_order(lines.S2["neutral_negative"])
+            line = lines.S2["happy_positive"]
+            if self._teasing_ok():
+                line += " " + lines.S2["happy_tease"]
+                self.log.log_event("strategy", "tease")
+            self._set_mood(Mood.HAPPY, "words")
+            return self._to_order(line, suggest=("Victory Lap", "Golden Hour Spritz"))  # T03
+
+        if prev == Mood.SURPRISED:
+            if s == "negative":                                     # T07
+                return self._offer(menu.MENU["Warm Hug"], lines.S2["surprised_negative"] + " A Warm Hug, maybe?")
+            self._set_mood(Mood.HAPPY, "words")                     # T06
+            return self._to_order(lines.S2["surprised_positive"], suggest=("Plot Twist", "Arthur's Mystery Mix"))
+
+        # neutral, unclear or no face: the words decide
+        if s == "negative":
+            return self._to_order(lines.S2["neutral_negative"], strategy="checkin:sympathy")
+        if s == "positive":
+            face = self.perception.read()
+            line = lines.S2["very_positive_neutral_face"] if face.label == "neutral" else lines.S2["neutral_positive"]
+            return self._to_order(line)
+        return self._to_order(lines.S2["neutral_short"])            # T05
+
+    def _to_order(self, ack: str, suggest=(), strategy: Optional[str] = None) -> str:
+        """Acknowledge, then ask the order question in the same turn -> S3."""
+        if strategy:
+            self.log.log_event("strategy", strategy)
+        prompt = lines.ORDER_PROMPT[self._mood_key()]
+        if suggest:
+            names = [n for n in suggest if self._alcohol_ok() or not menu.MENU[n].alcohol]
+            if not names:
+                names = [menu.non_alcoholic(menu.MENU[suggest[0]]).name]
+            prompt += " The " + " or the ".join(names) + " would fit"
+            if all(menu.MENU[n].alcohol for n in names):        # golden rule 8: always a non-alcoholic option
+                prompt += f" - or the {menu.non_alcoholic(menu.MENU[names[0]]).name} without alcohol"
+            prompt += "."
+            self._count_alcohol([menu.MENU[n] for n in names])
+        self._say_line(f"{ack} {prompt}")
+        self.visit.prompted = True
+        return self._goto("S3")
+
+    # ================================================================ S3 Order
+    def s3_order(self) -> str:
+        if not self.visit.prompted:
+            self._say_line(lines.ORDER_PROMPT[self._mood_key()])
+        self.visit.prompted = False
+        nlu = self.get_answer("S3", lines.ORDER_PROMPT[self._mood_key()], options=self._options_line())
+        return self._handle_order(nlu)
+
+    def _handle_order(self, nlu: NLU) -> str:
+        v = self.visit
+        if nlu.intent == "forced":
+            return self._goto("S4")
+        if nlu.preferences:
+            v.prefs.update(nlu.preferences)
+        if nlu.drink:
+            d = menu.MENU[nlu.drink]
+            if d.alcohol and v.driving:
+                alt = menu.non_alcoholic(d)
+                return self._offer(alt, lines.DRIVING.format(drink=alt.name) + " Want that instead?")
+            self._say_line(lines.CONFIRM.format(drink=d.name), gesture=G("Nod", 0.5))
+            v.order = d.name
+            self.log.log_event("drink", f"ordered:{d.name}")
+            return self._goto("S5")
+        if nlu.intent == "order_unknown" and nlu.unknown_drink:
+            alt = menu.closest_unknown(nlu.unknown_drink)[1]
+            if alt.alcohol and not self._alcohol_ok():
+                alt = menu.non_alcoholic(alt)
+            return self._offer(alt, lines.NOT_ON_MENU.format(drink=alt.name))
+        if nlu.intent == "ask_menu":
+            self._say_line(self._three_options())
+            self.visit.prompted = True
+            return self._goto("S3")
+        if nlu.intent == "preference" and nlu.driving and not nlu.preferences.get("taste"):
+            alt = menu.recommend(self._rec_mood(), v.prefs, alcohol_ok=False, adaptive=self.cfg.adaptive)
+            return self._offer(alt, lines.DRIVING.format(drink=alt.name) + " " + lines.WANT_ONE)
+        if self.cfg.adaptive and v.mood == Mood.ANGRY and nlu.sentiment == "negative" and nlu.intent == "small_talk":
+            return self._offer(menu.MENU["Cool Down"], lines.S2["angry_vent"] + " " + lines.ANGRY_COLD)
+        if nlu.intent == "decline":
+            self._say_line(lines.DECLINE_TWICE)
+            return self._goto("S3")
+        return self._goto("S4")            # unsure, preference, small talk -> recommend
+
+    # ================================================================ S4 Recommend
+    def s4_recommend(self) -> str:
+        v = self.visit
+        if v.pending is None:
+            d = menu.recommend(self._rec_mood(), v.prefs, exclude=v.drinks, alcohol_ok=self._alcohol_ok(),
+                               adaptive=self.cfg.adaptive)
+            return self._offer(d, self._recommend_line(d), goto=False) or self.s4_recommend()
+        nlu = self.get_answer("S4", f"Want a {v.pending}?", options=self._options_line())
+        pending = menu.MENU[v.pending]
+        if nlu.intent == "forced":
+            v.pending = None
+            self._say_line(lines.DECLINE_TWICE)
+            return self._goto("S3")
+        if nlu.drink and nlu.drink != pending.name:
+            self.log.log_event("recommendation", "declined")
+            v.pending = None
+            return self._handle_order(nlu)
+        if nlu.intent in ("accept", "order") or (nlu.short and nlu.sentiment != "negative" and nlu.intent == "small_talk"):
+            self.log.log_event("recommendation", "accepted")
+            self._say_line(lines.ACCEPT_PLAYFUL if self._mood_key() in ("happy", "neutral", "surprise")
+                           else lines.ACCEPT_CALM, gesture=G("Nod", 0.5))
+            v.order, v.pending = pending.name, None
+            return self._goto("S5")
+        if nlu.intent == "whats_in":
+            self._say_line(lines.WHATS_IN.format(what=pending.what[0].upper() + pending.what[1:]) + " " + lines.WANT_ONE)
+            return self._goto("S4")
+        if nlu.intent == "preference":
+            v.prefs.update(nlu.preferences)
+            v.pending = None
+            return self._goto("S4")
+        if nlu.intent == "ask_menu":
+            v.pending = None
+            self._say_line(self._three_options())
+            v.prompted = True
+            return self._goto("S3")
+        if nlu.intent == "decline":
+            self.log.log_event("recommendation", "declined")
+            v.declines += 1
+            if v.declines == 1:
+                alt = menu.MENU["Sparkling Water"] if pending.name != "Sparkling Water" else menu.MENU["Cloud Nine"]
+                v.pending = None
+                return self._offer(alt, lines.DECLINE_ALT.format(drink=alt.name))
+            v.pending = None
+            self._say_line(lines.DECLINE_TWICE)
+            return self._goto("S3")
+        self._say_line(lines.TRUST_ME)
+        return self._goto("S4")
+
+    def _offer(self, d: "menu.Drink", line: str, goto: bool = True):
+        """Recommend one drink and wait for yes / no in S4. Golden rule 8: a non-alcoholic option is always offered."""
+        v = self.visit
+        if d.alcohol:
+            if not self._alcohol_ok():
+                d = menu.non_alcoholic(d)
+                line = self._recommend_line(d)
+            else:
+                line += lines.NON_ALC_ADDON.format(drink=menu.non_alcoholic(d).name)
+                self._count_alcohol([d])
+        if not line.rstrip().endswith("?"):
+            line += " " + lines.WANT_ONE
+        self._say_line(line, gesture=self._mood_gesture())
+        v.pending = d.name
+        v.recommended_once = True
+        self.log.log_event("strategy", f"recommend:{d.name}")
+        if goto:
+            return self._goto("S4")
+        return None
+
+    def _recommend_line(self, d: "menu.Drink") -> str:
+        v = self.visit
+        if v.prefs.get("taste") or "alcohol" in v.prefs or "temperature" in v.prefs:
+            parts = []
+            if v.prefs.get("taste"):
+                parts.append(" and ".join(v.prefs["taste"][:2]))
+            if v.prefs.get("alcohol") is False:
+                parts.append("no alcohol")
+            if v.prefs.get("temperature"):
+                parts.append(str(v.prefs["temperature"]))
+            pref = " and ".join(parts)
+            return lines.PREFERENCE_MATCH.format(pref=pref[0].upper() + pref[1:], drink=d.name)
+        key = self._mood_key()
+        if key in ("sad", "angry"):
+            return lines.SUGGEST_CALM.format(drink=d.name, note=d.serve_note)
+        return lines.PRESCRIBE.format(drink=d.name)
+
+    # ================================================================ S5 Serve (+ joke slot)
+    def s5_serve(self) -> str:
+        v = self.visit
+        d = menu.MENU[v.order]
+        key = self._mood_key()
+        line = lines.SERVE[key].format(drink=d.name, note=d.serve_note, note_cap=d.serve_note[0].upper() + d.serve_note[1:])
+        gestures = {"happy": [G("BigSmile"), G("Wink")], "neutral": [G("Smile", 0.7)],
+                    "surprise": [G("BrowRaise", 0.7), G("Smile", 0.6)], "sad": [G("Nod", 0.4, 1.6)],
+                    "angry": [G("Nod", 0.5)]}[key] if self.cfg.adaptive else [G("Smile", 0.6)]
+        self._gesture(gestures[0])
+        self._say(line, rate=self._rate())
+        for g in gestures[1:]:
+            self._gesture(g)
+        v.drinks.append(d.name)
+        v.order = None
+        self.log.log_event("drink", f"served:{d.name}")
+        self._check_smile_after_low_mood()
+        self._joke_slot("S5")
+        self._pause(self.cfg.drink_pause_s)
+        return self._goto("S6")
+
+    # ================================================================ S6 Check-back and upsell
+    def s6_checkback(self) -> str:
+        v = self.visit
+        self._fuse(None)
+        last = v.drinks[-1] if v.drinks else None
+        can_upsell = last not in v.upsell_for and len(v.drinks) < self.cfg.max_drinks
+        key = self._mood_key()
+        started_low = v.label_at_start in ("sad", "angry") and self.cfg.adaptive
+
+        offer = None
+        if not self.cfg.adaptive:
+            if can_upsell and not v.upsell_for:                     # baseline: always once, at check-back
+                offer, kind = self._upsell_drink(menu.MENU["Cloud Nine"]), "neutral_smile"
+        elif can_upsell and not v.cautious and not v.humour_off and not started_low:
+            if key == "happy":
+                offer, kind = self._upsell_drink(menu.recommend(Mood.HAPPY, v.prefs, exclude=v.drinks,
+                                                                alcohol_ok=self._alcohol_ok())), "happy"
+            elif key == "neutral" and v.positive_signal:
+                offer, kind = self._upsell_drink(menu.MENU["Cloud Nine"]), "neutral_smile"
+            elif key == "surprise" and v.positive_signal:
+                offer, kind = self._upsell_drink(menu.MENU["Arthur's Mystery Mix"]), "surprise"
+
+        if offer is not None:
+            v.upsell_for.append(last)
+            self.log.log_event("upsell", f"offered:{offer.name}")
+            self._say_line(lines.CHECKBACK[kind].format(drink=offer.name), gesture=self._mood_gesture())
+            nlu = self.get_answer("S6", "Another one?")
+            if nlu.drink:
+                self.log.log_event("upsell", "accepted")
+                return self._handle_order(nlu)
+            if nlu.intent == "accept":
+                self.log.log_event("upsell", "accepted")
+                v.order = offer.name
+                if kind == "happy":
+                    self._say_line(lines.ANOTHER_ROUND.format(drink=offer.name))
+                return self._goto("S5")
+            self.log.log_event("upsell", "declined")
+            self._say_line(lines.CHECKBACK_NO[kind])
+            return self._goto("S7")
+
+        if key == "sad" or (started_low and v.label_at_start == "sad"):
+            self._say_line(lines.CHECKBACK["sad"], gesture=G("Nod", 0.4, 1.5))
+            nlu = self.get_answer("S6", "Can I bring you a glass of water?")
+            if nlu.intent in ("accept", "order") or (nlu.drink == "Sparkling Water"):
+                self._say(lines.FREE_WATER, rate=self._rate())
+                self.log.log_event("drink", "served:water (free)")
+            return self._goto("S7")
+        if key == "angry" or started_low:
+            self._say_line(lines.CHECKBACK["angry"])
+            nlu = self.get_answer("S6", "Anything else I can do for you?")
+            if nlu.drink or nlu.intent in ("order_unknown",):
+                return self._handle_order(nlu)
+            return self._goto("S7")
+        self._say_line(lines.CHECKBACK["neutral"])
+        nlu = self.get_answer("S6", "How's the drink?")
+        self._say_line(lines.HOW_IS_IT_POSITIVE if nlu.sentiment == "positive" or nlu.intent == "accept"
+                       else lines.HOW_IS_IT_OTHER)
+        return self._goto("S7")
+
+    def _upsell_drink(self, d: "menu.Drink") -> "menu.Drink":
+        if d.name in self.visit.drinks:
+            d = menu.recommend(self._rec_mood(), self.visit.prefs, exclude=self.visit.drinks,
+                               alcohol_ok=self._alcohol_ok(), adaptive=self.cfg.adaptive)
+        if d.alcohol and not self._alcohol_ok():
+            d = menu.non_alcoholic(d)
+        if d.alcohol:
+            self._count_alcohol([d])
+        return d
+
+    # ================================================================ S7 Farewell
+    def s7_farewell(self) -> str:
+        v = self.visit
+        key = self._mood_key()
+        improved = (self.cfg.adaptive and v.label_at_start in ("sad", "angry")
+                    and v.mood in (Mood.NEUTRAL, Mood.HAPPY, None) and (v.smile_noted or v.mood is not None))
+        if improved:
+            line = lines.FAREWELL["improved"]
+        elif key == "happy" and v.occasion == "celebration":
+            line = lines.FAREWELL["happy_celebration"]
+        else:
+            line = lines.FAREWELL[key]
+        if key in ("happy", "neutral") and not v.humour_off and not v.cautious:
+            line += " " + lines.SIGNATURE_GOODBYE
+        self._say_line(line, gesture=G("Smile", 0.6) if key in ("happy", "neutral", "surprise") else G("Nod", 0.4))
+        self.log.log_event("script_complete", True)
+        self.log.log_event("strategy", "farewell:improved" if improved else f"farewell:{key}")
+        self._goto("S0")
+        raise VisitEnded()
+
+    # ================================================================ customer turn + global handlers
+    def get_answer(self, state: str, question: str, options: Optional[str] = None) -> NLU:
+        """Listen for one on-script answer. Global handlers run here and then return to the step's question:
+        silence, unclear speech, off-topic (max. two turns), rude, safety, goodbye, mood correction, driving."""
+        silences = unclear = 0
+        while True:
+            text = self.robot.listen(self.cfg.silence_s)
+            self._check_left()
+            if not text.strip():
+                silences += 1
+                self.log.log_event("silence", silences, state=state)
+                if silences == 1:
+                    self._say_line(lines.SILENCE_1)
+                    continue
+                if silences == 2:
+                    self._say_line(options or lines.SILENCE_2)
+                    continue
+                return NLU(text="", intent="forced")
+            self.log.log_event("hear", text, state=state)
+            self.visit.history.append({"role": "customer", "text": text})
+            nlu = self.understand(text, state, question)
+            self._backchannel()
+            if nlu.driving and not self.visit.driving:
+                self.visit.driving = True
+                self.visit.prefs["alcohol"] = False
+                self.log.log_event("driving", True)
+
+            if nlu.intent == "safety":
+                self.log.log_event("safety", state)
+                self.robot.say(lines.SAFETY, rate=0.9)        # fixed text, never from the LLM
+                self.log.log_event("say", lines.SAFETY, source="fixed", state=state)
+                self.visit.humour_off = True
+                self._goto("S0")
+                raise VisitEnded()
+            if nlu.intent == "rude":
+                self.visit.rude += 1
+                self.log.log_event("rude", self.visit.rude, state=state)
+                self.visit.humour_off = True
+                if self.visit.rude >= 2:
+                    self._say(lines.RUDE_2)
+                    self._goto("S0")
+                    raise VisitEnded()
+                self._say(f"{lines.RUDE_1} {question}")
+                continue
+            if nlu.intent == "goodbye":
+                self.log.log_event("goodbye_early", state)
+                self._say_line(lines.FAREWELL[self._mood_key()])
+                self._goto("S0")
+                raise VisitEnded()
+            if nlu.intent == "correct_mood":
+                stated = nlu.stated_mood or "neutral"
+                mood = Mood(stated) if stated in CONFIDENT else Mood.NEUTRAL
+                self.log.log_event("mood_correction", f"{self.visit.mood.value if self.visit.mood else 'unsure'}->{mood.value}")
+                self.visit.mood, self.visit.mood_corrected, self.visit.cautious = mood, True, False
+                self._say_line(f"{lines.CORRECTION} {question}")
+                continue
+            if nlu.intent in ("off_topic", "sensitive", "about_arthur"):
+                r = self.offscript.on_turn(state, on_script=False)
+                answer = {"sensitive": lines.SENSITIVE, "about_arthur": lines.ABOUT_ARTHUR}.get(
+                    nlu.intent, nlu.answer or lines.OFFTOPIC_GENERIC)
+                if r == STEER:
+                    self._say(f"{answer} {question}", source=nlu.source)
+                    continue
+                self._say_line(options or self._options_line())          # FORCE (T11)
+                return NLU(text=text, intent="forced")
+            if nlu.intent == "unclear":
+                unclear += 1
+                if unclear == 1:
+                    self._say_line(lines.UNCLEAR_1)
+                    continue
+                self._say_line(options or self._options_line())          # T13
+                if unclear >= 3:
+                    return NLU(text=text, intent="forced")
+                continue
+            self.offscript.on_turn(state, on_script=True)
+            return nlu
+
+    def understand(self, text: str, state: str, question: str) -> NLU:
+        """Gemini if available (script JSON contract), else / on failure the rule-based NLU."""
+        rules = self.nlu.understand(text, state, self.visit.pending)
+        if self.phraser is None or not self.cfg.llm_enabled or not hasattr(self.phraser, "understand"):
+            return rules
+        req = {"state": state, "question": question, "utterance": text, "pending": self.visit.pending,
+               "mood": self.visit.mood.value if self.visit.mood else "unsure",
+               "history": self.visit.history[-6:]}
+        data, reason = self.phraser.understand(req, timeout_s=self.cfg.llm_timeout_s)
+        if data is None:
+            self.log.log_event("fallback", f"nlu:{reason}", state=state)
+            return rules
+        from .nlu import INTENTS
+        intent = data.get("intent")
+        if intent not in INTENTS:
+            self.log.log_event("fallback", "nlu:invalid_intent", state=state)
+            return rules
+        if rules.intent in ("safety", "rude"):        # never let the LLM talk us out of these
+            return rules
+        drink = menu.find(str(data.get("drink") or "")) if data.get("drink") else None
+        out = NLU(text=text, intent=intent, drink=drink.name if drink else None, source="llm")
+        if intent == "order" and not drink:
+            out.intent = "order_unknown" if menu.closest_unknown(str(data.get("drink") or "")) else "unsure"
+            out.unknown_drink = str(data.get("drink") or "") or None
+        prefs = data.get("preferences") or {}
+        out.preferences = {k: v for k, v in prefs.items() if k in ("taste", "alcohol", "temperature") and v not in (None, "")}
+        if isinstance(out.preferences.get("taste"), str):
+            out.preferences["taste"] = [out.preferences["taste"]]
+        out.occasion = data.get("occasion") if data.get("occasion") in ("celebration", "bad_day", "after_work") else "none"
+        out.sentiment = data.get("speech_sentiment") if data.get("speech_sentiment") in ("positive", "neutral", "negative") \
+            else rules.sentiment
+        out.short = rules.short
+        out.driving = rules.driving or bool(data.get("driving"))
+        out.stated_mood = data.get("stated_mood") or rules.stated_mood
+        ans = data.get("offtopic_answer")
+        out.answer = ans.strip() if isinstance(ans, str) and 0 < len(ans.split()) <= 25 else None
+        return out
+
+    def _check_left(self) -> None:
+        """No face for customer_left_s -> CustomerLeft. Voice-only customers (never seen) are not checked."""
+        if not self.visit.face_seen:
+            if self.perception.read().has_face:
+                self.visit.face_seen = True
+            return
+        end = self.clock() + self.cfg.customer_left_s
+        while not self.perception.read().has_face:
+            if self.clock() >= end:
+                raise CustomerLeft()
+            self.sleep(self.TICK_S)
+
+    # ================================================================ mood: fusion of face and words
+    def _fuse(self, nlu: Optional[NLU]) -> bool:
+        """Script fusion rule. Returns True on a face-words conflict (smile + clearly negative words)."""
+        v = self.visit
+        if not self.cfg.adaptive:
+            return False
+        face = self.perception.read()
+        if face.has_face:
+            v.face_seen = True
+        fm = face.mood
+        if fm == Mood.HAPPY:
+            v.positive_signal = True
+        if v.mood_corrected:                       # golden rule 4: the customer's words win for the session
+            return False
+        prev = v.mood
+        s = nlu.sentiment if nlu is not None else "neutral"
+        short = nlu.short if nlu is not None else True
+        if nlu is not None and s == "positive":
+            v.positive_signal = True
+        conflict = False
+        new = prev
+        if s == "positive" and not short:
+            new = fm if fm in (Mood.SAD, Mood.ANGRY) else Mood.HAPPY
+            if fm in (Mood.SAD, Mood.ANGRY):
+                v.cautious = True                  # accept the words, stay calm, no jokes
+        elif s == "negative":
+            if fm == Mood.HAPPY:
+                conflict, v.cautious, new = True, True, Mood.NEUTRAL
+            elif fm == Mood.ANGRY or prev == Mood.ANGRY:
+                new = Mood.ANGRY
+            else:
+                new = Mood.SAD
+        elif fm is not None:                       # neutral / short words: the face decides
+            new = fm
+        if prev in (Mood.SAD, Mood.ANGRY) and fm == Mood.HAPPY and s != "negative":
+            new = Mood.NEUTRAL
+            self._note_smile()
+        if prev == Mood.HAPPY and new in (Mood.SAD, Mood.ANGRY):
+            if v.last_was_joke:
+                self._say_line(lines.MOOD_DROP_AFTER_JOKE)
+            v.humour_off = True
+        if new != prev:
+            self._set_mood(new, "fusion")
+        return conflict
+
+    def _set_mood(self, mood: Optional[Mood], why: str) -> None:
+        v = self.visit
+        if v.mood_corrected and why != "correction":
+            return
+        if mood != v.mood:
+            self.log.log_event("mood", f"{v.mood.value if v.mood else 'unsure'}->{mood.value if mood else 'unsure'}",
+                               why=why)
+        v.mood = mood
+
+    def _note_smile(self) -> None:
+        v = self.visit
+        if not v.smile_noted:
+            v.smile_noted, v.light_humour = True, True
+            self._say_line(lines.SMILE_AFTER_SAD, gesture=G("Smile", 0.6))
+            self.log.log_event("strategy", "notice_smile")
+
+    def _check_smile_after_low_mood(self) -> None:
+        v = self.visit
+        if self.cfg.adaptive and v.mood in (Mood.SAD, Mood.ANGRY) and self.perception.read().mood == Mood.HAPPY:
+            self._note_smile()
+            self._set_mood(Mood.NEUTRAL, "smile")
+
+    # ================================================================ humour
+    def _joke_slot(self, state: str) -> None:
+        v = self.visit
+        if self.cfg.adaptive:
+            if v.jokes >= self.cfg.max_jokes or v.joke_missed_in == state or v.humour_off or v.cautious:
+                return
+            if v.light_humour:
+                styles = (PUNS, SELF_IRONY)
+            else:
+                styles = tuple(st for st in policy_for(v.mood, True).humour_styles
+                               if st != TEASING or self._teasing_ok())
+            if not styles:
+                return
+            style = self.bandit.pick(styles)
+        else:
+            if v.jokes >= 1:
+                return
+            style = self.rng.choice((PUNS, SELF_IRONY, TEASING, ABSURD))
+        joke = self.bandit.joke(style, v.jokes_used)
+        v.jokes_used.add(joke)
+        v.jokes += 1
+        self._gesture(G("Wink") if style in (TEASING, SELF_IRONY) and self.cfg.adaptive else G("Smile", 0.6))
+        self._say(joke, rate=self._rate())
+        v.last_was_joke = True
+        self.log.log_event("strategy", f"joke:{style}")
+        reward = self._wait_for_smile(self.cfg.joke_smile_window_s)
+        self.bandit.update(style, reward)
+        self.log.log_event("joke_reward", reward, style=style)
+        if reward:
+            v.positive_signal = True
+            self._say(JOKE_LANDED)
+        else:
+            v.joke_missed_in = state
+            self._say(JOKE_MISSED)
+
+    def _wait_for_smile(self, window_s: float) -> int:
+        end = self.clock() + window_s
+        while self.clock() < end:
+            if self.perception.read().label == "happy":
+                return 1
+            self.sleep(self.TICK_S)
+        return 0
+
+    def _teasing_ok(self) -> bool:
+        v = self.visit
+        if not self.cfg.adaptive or v.cautious or v.humour_off:
+            return False
+        return v.mood == Mood.HAPPY or (v.mood == Mood.NEUTRAL and v.positive_signal)
+
+    # ================================================================ small helpers
+    def _mood_key(self) -> str:
+        if not self.cfg.adaptive or self.visit.mood is None:
+            return "neutral"
+        return self.visit.mood.value
+
+    def _rec_mood(self) -> Optional[Mood]:
+        return self.visit.mood if self.cfg.adaptive else None
+
+    def _rate(self) -> float:
+        return policy_for(self.visit.mood, self.cfg.adaptive).speech_rate
+
+    def _mood_gesture(self) -> Optional[G]:
+        return {"happy": G("BigSmile", 0.7), "neutral": G("Smile", 0.6), "surprise": G("BrowRaise", 0.6),
+                "sad": G("Nod", 0.4, 1.5), "angry": G("Nod", 0.4, 1.4)}[self._mood_key()] \
+            if self.cfg.adaptive else G("Smile", 0.5)
+
+    def _alcohol_ok(self) -> bool:
+        v = self.visit
+        return not v.driving and v.prefs.get("alcohol") is not False and v.alcohol_suggestions < 2
+
+    def _count_alcohol(self, drinks) -> None:
+        """One suggestion turn that names alcoholic drinks counts once (golden rule 8: at most two per visit)."""
+        if any(d.alcohol for d in drinks):
+            self.visit.alcohol_suggestions += 1
+            self.log.log_event("alcohol_suggestion", self.visit.alcohol_suggestions)
+
+    def _three_options(self) -> str:
+        ds = menu.three_for(self._rec_mood(), self._alcohol_ok())
+        while len(ds) < 3:
+            ds.append(menu.MENU["Sparkling Water"])
+        self._count_alcohol(ds)
+        return lines.THREE_OPTIONS.format(a=ds[0].name, an=ds[0].serve_note, b=ds[1].name, bn=ds[1].serve_note,
+                                          c=ds[2].name, cn=ds[2].serve_note)
+
+    def _options_line(self) -> str:
+        return lines.OPTIONS_FALLBACK
+
+    def _backchannel(self) -> None:
+        g = backchannel(self.visit.mood, self.cfg.adaptive, self.rng)
+        if g:
+            self._gesture(g)
+
+    def _pause(self, seconds: float) -> None:
+        end = self.clock() + seconds
+        while self.clock() < end:
+            self._check_left()
+            self.sleep(self.TICK_S)
+
+    def _say_line(self, seed: str, gesture: Optional[G] = None) -> None:
+        """Say a scripted line; the LLM may reword it (same intent), else the seed is used."""
+        if gesture is not None:
+            self._gesture(gesture)
+        text, source = seed, "seed"
+        if self.phraser is not None and self.cfg.llm_enabled and self.cfg.llm_rephrase \
+                and hasattr(self.phraser, "rephrase") and len(seed.split()) >= 6:
+            req = {"state": self.state, "seed": seed, "mood": self._mood_key(),
+                   "humour_allowed": bool(policy_for(self.visit.mood, self.cfg.adaptive).humour_styles)
+                   and not self.visit.cautious and not self.visit.humour_off,
+                   "history": self.visit.history[-6:]}
+            data, reason = self.phraser.rephrase(req, timeout_s=self.cfg.llm_timeout_s)
+            reply = data.get("reply") if data else None
+            if self._valid_rephrase(seed, reply):
+                text, source = reply.strip(), "llm"
+            else:
+                self.log.log_event("fallback", reason if data is None else "invalid_output", state=self.state)
+        self.visit.last_was_joke = False
+        self._say(text, source=source, rate=self._rate())
+
+    @staticmethod
+    def _valid_rephrase(seed: str, reply) -> bool:
+        if not isinstance(reply, str) or not reply.strip():
+            return False
+        if len(reply.split()) > max(45, int(len(seed.split()) * 1.6)):
+            return False
+        if seed.rstrip().endswith("?") and not reply.rstrip().endswith("?"):
+            return False
+        names_seed = {d.name for d in menu.MENU.values() if d.name in seed}
+        names_reply = {d.name for d in menu.MENU.values() if d.name in reply}
+        return names_seed <= names_reply and names_reply <= names_seed | {"Victory Lap"} & names_seed
+
     # ------------------------------------------------------------ global: customer leaves
-    def wait_until_customer_leaves(self, until: Optional[float] = None) -> None:
-        """No face for customer_left_s seconds -> short goodbye, back to S0."""
+    def wait_until_customer_leaves(self, until: Optional[float] = None, say_goodbye: bool = True) -> None:
+        """No face for customer_left_s seconds -> (short goodbye,) back to S0.
+        After a farewell Arthur waits silently, at most cfg.after_farewell_max_s."""
         gone_since = None
+        start = self.clock()
+        limit = self.cfg.customer_left_s if say_goodbye else 2.0
         while True:
             now = self.clock()
             if self._should_stop(until):
+                return
+            if not say_goodbye and now - start >= self.cfg.after_farewell_max_s:
+                self.state = "S0"
                 return
             if self.perception.read().has_face:
                 gone_since = None
             else:
                 gone_since = gone_since if gone_since is not None else now
-                if now - gone_since >= self.cfg.customer_left_s:
-                    self._say(lines.CUSTOMER_LEFT)
-                    self.log.log_event("customer_left", round(now - gone_since, 1))
-                    self._goto("S0")
+                if now - gone_since >= limit:
+                    if say_goodbye:
+                        self._say(lines.CUSTOMER_LEFT)
+                        self.log.log_event("customer_left", round(now - gone_since, 1))
+                        self._goto("S0")
+                    else:
+                        self.state = "S0"
                     return
             self.sleep(self.TICK_S)

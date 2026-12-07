@@ -11,18 +11,24 @@ goes into his `SessionTrajectory`, and every dialogue event is written there too
 
 | Status | |
 |---|---|
-| S0 Wait | done: idle expression every ~20 s, voice-without-face prompt, face → S1 |
-| S1 Greeting | done: mood-based greeting (joke / casual / calm / short), transparency line, angry skips to S3 |
-| Customer leaves (global) | done: no face for 5 s → goodbye → S0 |
-| LLM phrasing | done for S1 (Gemini, JSON, 3 s timeout, seed fallback) |
-| Off-script tracker | done (offscript / redirected / forced + redirection rate); wired into S2+ next |
-| S2–S7, other global handlers | next iteration |
+| S0 Wait | idle expression every ~20 s, voice-without-face prompt, face → S1 |
+| S1 Greeting | mood-based greeting (joke / casual / calm / short), transparency line, angry skips to S3 |
+| S2 Check-in | the customer's words decide (max. 2 turns), face–words conflict → "Brave face, or good riddance?" |
+| S3 Order / S4 Recommend | menu drinks, closest match, "what do you have?", preferences, mood + profile recommendation, decline twice |
+| S5 Serve | mood lines + gestures, joke slot (Thompson-sampling bandit, reward = smile within 5 s) |
+| S6 Check-back | upsell only on a positive signal, water for sad, "anything else?" for angry |
+| S7 Farewell | mood goodbye, "you look lighter" if the mood improved, logs `script_complete` |
+| Global handlers | silence, unclear speech, off-topic (offscript / redirected / forced), rude, safety (fixed text), goodbye, mood correction, driving |
+| Golden rules | max. two alcoholic suggestion turns, always a non-alcoholic option, driving → only non-alcoholic |
+| LLM | Gemini words S1 and (optionally) every line; offline rule-based understanding as fallback |
+
+Not yet: name handling, "neutral face looks surprised" reaction, joke slots outside S5.
 
 ## Run
 
 ```bash
 pip install -r requirements.txt -r ../arthur-expression/live/requirements.txt
-python -m pytest -q                                    # 45 tests, no camera / robot / key needed
+python -m pytest -q                                    # 78 tests, no camera / robot / key needed
 python run_arthur.py --simulate                        # console, face from the keyboard
 python run_arthur.py --simulate --camera 0             # console + Dan's webcam tracker
 python run_arthur.py --furhat 127.0.0.1 --camera 0     # virtual Furhat (Realtime API on) + webcam; --ssml for mood speech rate
@@ -77,7 +83,10 @@ dialogue/config.py        all timings and thresholds, adaptive switch
 dialogue/moods.py         module labels, mood policy table
 dialogue/gestures.py      Furhat gestures, per-mood styles, idle pool
 dialogue/lines.py         seed lines from the script
-dialogue/state_machine.py S0–S7 (S0, S1 done)
+dialogue/state_machine.py S0–S7, global handlers, mood fusion, joke slot
+dialogue/menu.py          the 11 drinks, closest match, recommendation
+dialogue/nlu.py           rule-based understanding (offline fallback for Gemini)
+dialogue/humour.py        humour library + Thompson-sampling bandit
 dialogue/llm.py           Gemini phraser
 dialogue/offscript.py     off-script tracker, redirection rate
 dialogue/events.py        JSONL event log (+ SessionTrajectory forwarding)

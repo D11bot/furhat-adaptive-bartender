@@ -94,7 +94,7 @@ def test_full_visit_s0_s1_then_customer_leaves():
     arthur, robot, log, clock = make([(0, "no_face"), (25, "happy"), (60, "no_face")])
     arthur.run(max_visits=1, until=200)
     states = [e["value"] for e in log.kinds("state")]
-    assert states == ["S0->S1", "S1->S2", "S2->S0"]
+    assert states[:2] == ["S0->S1", "S1->S2"] and states[-1].endswith("->S0")
     assert len(log.kinds("idle")) >= 1                 # idled before the customer came
     assert robot.said[-1] == "Bye - come back soon!"
 

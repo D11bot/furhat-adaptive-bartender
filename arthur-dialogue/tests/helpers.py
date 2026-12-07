@@ -34,7 +34,16 @@ class ScriptedRobot(ConsoleRobot):
         return False
 
     def _answer(self, timeout):
-        return self.answers.pop(0) if self.answers else ""
+        """Answers can be text, or (seconds_to_wait, text) so the face timeline can move on."""
+        if not self.answers:
+            self.clock.now += timeout          # nobody speaks: the listen call times out
+            return ""
+        a = self.answers.pop(0)
+        if isinstance(a, tuple):
+            self.clock.now += a[0]
+            a = a[1]
+        self.clock.now += 1.0                  # the customer talks for a moment
+        return a
 
 
 def make(timeline, voice_at=(), answers=(), adaptive=True, seed=1, **cfg):
