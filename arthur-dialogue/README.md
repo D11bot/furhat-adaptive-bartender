@@ -3,6 +3,12 @@
 The dialogue side of *Arthur the intelligent bartender* (virtual Furhat, software only).
 It follows `Arthur_Dialogue_Script.pdf`: **the script leads, the LLM only phrases.**
 
+Lives next to Dan's `../arthur-expression/` and uses his `arthur_live.py` unchanged:
+`EmotionTracker` runs in a background thread on the webcam (`--camera 0`), every new `EmotionState`
+goes into his `SessionTrajectory`, and every dialogue event is written there too. So
+`logs/<session>.csv` is directly readable by `arthur-expression/study/study_analysis.py`
+(redirection rate, strategies, mood change). `logs/<session>.jsonl` has the full details.
+
 | Status | |
 |---|---|
 | S0 Wait | done: idle expression every ~20 s, voice-without-face prompt, face → S1 |
@@ -15,19 +21,23 @@ It follows `Arthur_Dialogue_Script.pdf`: **the script leads, the LLM only phrase
 ## Run
 
 ```bash
-pip install -r requirements.txt
-python -m pytest -q                              # 41 tests, no camera / robot / key needed
-python run_arthur.py --simulate                  # console only
-python run_arthur.py --furhat 127.0.0.1          # virtual Furhat (Realtime API enabled), add --ssml for mood speech rate
-python run_arthur.py --simulate --adaptive off   # baseline condition for the study
+pip install -r requirements.txt -r ../arthur-expression/live/requirements.txt
+python -m pytest -q                                    # 45 tests, no camera / robot / key needed
+python run_arthur.py --simulate                        # console, face from the keyboard
+python run_arthur.py --simulate --camera 0             # console + Dan's webcam tracker
+python run_arthur.py --furhat 127.0.0.1 --camera 0     # virtual Furhat (Realtime API on) + webcam; --ssml for mood speech rate
+python run_arthur.py --simulate --adaptive off         # baseline condition for the study
 set GEMINI_API_KEY=...  &&  python run_arthur.py --simulate --llm gemini
 ```
 
-**VS Code:** open the repo folder, pick a Python interpreter with the requirements installed, then
-F5 → "Arthur: Simulation" / "Arthur: virtual Furhat" (breakpoints work), tests in the Testing tab.
-For Gemini copy `.env.example` to `.env` and add the key.
+Model files for the webcam: `face_detection_yunet_2023mar.onnx` and `enet_b0_8_best_afew.onnx` in
+`../arthur-expression/live/models/` (or pass `--yunet` / `--hse`). They are git-ignored.
 
-Until the webcam module is wired in, the face comes from the keyboard:
+**VS Code:** open the repo root, pick a Python interpreter with the requirements installed, then
+F5 → "Arthur: Simulation", "… + webcam", "Arthur: virtual Furhat + webcam" (breakpoints work);
+tests in the Testing tab. For Gemini copy `.env.example` to `.env` and add the key.
+
+Without `--camera` the face comes from the keyboard:
 `/face happy|neutral|surprise|sad|angry|unclear|none`, `/voice` (someone talks off-camera), `/quit`.
 
 ## How the three requests from the expression module are handled
@@ -35,11 +45,12 @@ Until the webcam module is wired in, the face comes from the keyboard:
 1. **Three outputs.** `happy/neutral/surprise/sad/angry` change the talk. `unclear` → neutral lines and Arthur asks
    ("How's your day going?"). `no_face` → normal small talk. S1 waits up to 2 s (the module's window) for a
    confident label before deciding.
-2. **Off-script.** `dialogue/offscript.py`: brief answer + the step's question; back on script → `redirected`,
-   still off after two turns → scripted options, `forced`. `redirection_rate()` gives the report metric.
+2. **Off-script.** `dialogue/offscript.py`: brief answer + the step's question. `offscript` once per excursion,
+   back on script within two turns → `redirected`, still off after two turns → scripted options, `forced`.
+   Same formula as `study_analysis.py`: redirection rate = redirected / offscript (target ≥ 80 %).
 3. **Adaptive switch + one log line per event.** `--adaptive off` = same script and menu, face ignored
-   (neutral lines, Smile + Nod only, no check-in skip). Every event is one JSON line in `logs/<session>.jsonl`
-   and is forwarded to `SessionTrajectory.log_event(kind, value)` if that object is passed to `EventLog`.
+   (neutral lines, Smile + Nod only, no check-in skip). Every event is one line in Dan's
+   `SessionTrajectory` CSV (`kind=value`) and one JSON line in `logs/<session>.jsonl`.
 
 ## Gestures
 
@@ -71,6 +82,7 @@ dialogue/llm.py           Gemini phraser
 dialogue/offscript.py     off-script tracker, redirection rate
 dialogue/events.py        JSONL event log (+ SessionTrajectory forwarding)
 dialogue/robot.py         FurhatRobot / ConsoleRobot
-dialogue/perception.py    face sources (keyboard, timeline, hook for the live module)
+dialogue/perception.py    face sources: Dan's webcam tracker (thread), keyboard, timeline (tests)
+dialogue/expression.py    imports ../arthur-expression/live/arthur_live.py without changing it
 run_arthur.py             entry point
 ```
