@@ -61,6 +61,7 @@ def main(argv=None):
     ap.add_argument("--ssml", action="store_true", help="speech rate by mood via SSML (voice must support it)")
     ap.add_argument("--camera", type=int, help="webcam index for Dan's tracker (Windows: try 1 if 0 fails)")
     ap.add_argument("--no-preview", action="store_true", help="with --camera: no live webcam window")
+    ap.add_argument("--no-mirror", action="store_true", help="show the webcam window unmirrored")
     ap.add_argument("--yunet", default=str(DEFAULT_YUNET))
     ap.add_argument("--hse", default=str(DEFAULT_HSE))
     ap.add_argument("--tau", type=float, default=1.0)
@@ -97,7 +98,7 @@ def main(argv=None):
 
     if args.camera is not None:
         perception = WebcamPerception(args.yunet, args.hse, camera=args.camera, tau=args.tau, trajectory=traj,
-                                      preview=not args.no_preview)
+                                      preview=not args.no_preview, mirror=not args.no_mirror)
     else:
         perception = ManualPerception("no_face")
 

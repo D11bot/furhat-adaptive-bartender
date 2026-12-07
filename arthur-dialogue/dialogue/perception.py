@@ -85,12 +85,13 @@ class WebcamPerception:
     WINDOW = "Arthur - webcam (q closes this window)"
 
     def __init__(self, yunet: str, hse: str, camera: int = 0, tau: float = 1.0, trajectory=None,
-                 preview: bool = False, status_fn: Optional[Callable[[], str]] = None):
+                 preview: bool = False, status_fn: Optional[Callable[[], str]] = None, mirror: bool = True):
         import cv2
         from .expression import arthur_live
         self._cv2 = cv2
         self.preview = preview          # live window: frame, face box, label (like Dan's demo)
         self.status_fn = status_fn      # extra line in the window, e.g. Arthur's dialogue state
+        self.mirror = mirror            # window only: the tracker always gets the original frame
         live = arthur_live()
         self.tracker = live.EmotionTracker(str(yunet), str(hse), tau=tau)
         self.cap = cv2.VideoCapture(camera)
@@ -126,6 +127,8 @@ class WebcamPerception:
             if box:
                 x, y, w, h = box
                 cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 200, 0), 2)
+            if self.mirror:                  # like a mirror; box drawn before, text after, so text stays readable
+                frame = cv2.flip(frame, 1)
             label = getattr(st, "label", "?")
             colour = (0, 200, 0) if label not in ("unclear", "no_face") else (0, 165, 255)
             cv2.putText(frame, f"{label}  (raw {getattr(st, 'raw_label', '?')}, margin {getattr(st, 'margin', 0.0):.2f})",
