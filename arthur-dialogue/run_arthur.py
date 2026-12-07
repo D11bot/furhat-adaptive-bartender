@@ -3,7 +3,7 @@
   python run_arthur.py --simulate                          # console only, face from the keyboard
   python run_arthur.py --simulate --camera 0               # console + Dan's webcam tracker
   python run_arthur.py --furhat 127.0.0.1 --camera 0       # virtual Furhat + webcam
-  options: --adaptive off (baseline)   --llm gemini [--llm-rephrase off]   --ssml   --log-dir logs
+  options: --adaptive off (baseline)   --llm gemini [--llm-rephrase off]   --ssml   --voice NAME   --log-dir logs
 
 Logs: logs/<session>.csv (Dan's SessionTrajectory format, read by
 arthur-expression/study/study_analysis.py) and logs/<session>.jsonl (all details).
@@ -57,6 +57,7 @@ def main(argv=None):
     ap.add_argument("--simulate", action="store_true", help="console instead of Furhat (default if --furhat is not given)")
     ap.add_argument("--furhat", metavar="HOST", help="virtual/real Furhat with the Realtime API, e.g. 127.0.0.1")
     ap.add_argument("--auth-key")
+    ap.add_argument("--voice", help="Furhat voice name (default: any male en-US voice, so Arthur never speaks Swedish)")
     ap.add_argument("--ssml", action="store_true", help="speech rate by mood via SSML (voice must support it)")
     ap.add_argument("--camera", type=int, help="webcam index for Dan's tracker (Windows: try 1 if 0 fails)")
     ap.add_argument("--yunet", default=str(DEFAULT_YUNET))
@@ -99,7 +100,7 @@ def main(argv=None):
         perception = ManualPerception("no_face")
 
     if args.furhat:
-        robot = FurhatRobot(args.furhat, args.auth_key, ssml=args.ssml)
+        robot = FurhatRobot(args.furhat, args.auth_key, voice=args.voice, ssml=args.ssml)
         robot.inject_voice = lambda: None      # Furhat hears real voices itself
     else:
         robot = ConsoleRobot(listen_fn=listen, verbose=args.verbose)

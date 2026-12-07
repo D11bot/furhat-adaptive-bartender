@@ -31,6 +31,9 @@ class FakeFurhat:
                 t, rid = ev["type"], ev.get("request_id")
                 if t == "request.auth":
                     await ws.send(json.dumps({"type": "response.auth", "access": True, "scope": "all", "request_id": rid}))
+                elif t == "request.voice.config":
+                    await ws.send(json.dumps({"type": "response.voice.status", "name": "Matthew",
+                                              "language": "en-US", "request_id": rid}))
                 elif t == "request.speak.text":
                     await ws.send(json.dumps({"type": "response.speak.end", "request_id": rid}))
                 elif t == "request.listen.start":
@@ -56,7 +59,10 @@ def fake():
 
 
 def test_furhat_robot_speaks_gestures_and_listens(fake):
-    robot = FurhatRobot("127.0.0.1")
+    robot = FurhatRobot("127.0.0.1", out=lambda _msg: None)
+    voice = next(e for e in fake.received if e["type"] == "request.voice.config")
+    assert voice["language"] == "en-US"                # English voice even if the robot starts in Swedish
+    assert robot.voice_status["name"] == "Matthew"
     robot.say("Hello there.")
     robot.gesture(G("BigSmile", 0.7, 1.2))
     robot.start_voice_watch()

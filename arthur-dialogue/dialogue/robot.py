@@ -69,13 +69,13 @@ class FurhatRobot:
     """
 
     def __init__(self, host: str = "127.0.0.1", auth_key: Optional[str] = None,
-                 voice: Optional[str] = None, language: str = "en-US", ssml: bool = False):
+                 voice: Optional[str] = None, language: str = "en-US", gender: Optional[str] = "male",
+                 ssml: bool = False, out: Callable[[str], None] = print):
         from furhat_realtime_api import FurhatClient, Events  # imported here so tests run without it
         self._Events = Events
         self.client = FurhatClient(host, auth_key)
         self.client.connect()
-        if voice:
-            self.client.request_voice_config(name=voice)
+        self.voice_status = self._set_voice(voice, language, gender, out)
         self.client.request_listen_config(languages=[language])
         self._voice = threading.Event()
         self._watching = False
@@ -91,6 +91,32 @@ class FurhatRobot:
 
         self.client.async_client.add_handler(Events.response_hear_start, on_hear_start)
         self.client.async_client.add_handler(Events.response_listen_end, on_listen_end)
+
+    def _set_voice(self, voice: Optional[str], language: str, gender: Optional[str],
+                   out: Callable[[str], None]) -> Optional[dict]:
+        """Always pick an English voice at start.
+
+        The virtual Furhat can start with a Swedish (or other) voice, which then reads Arthur's
+        English lines with the wrong pronunciation. Order: --voice NAME, then language + gender,
+        then language only. A failed request never stops Arthur.
+        """
+        attempts = ([{"name": voice}] if voice else []) + [
+            {"language": language, "gender": gender}, {"language": language}]
+        for kw in attempts:
+            kw = {k: v for k, v in kw.items() if v}
+            try:
+                status = self.client.request_voice_config(**kw) or {}
+            except Exception:          # timeout / unknown voice -> try the next option
+                continue
+            lang = str(status.get("language") or "")
+            if lang and not lang.lower().startswith(language[:2].lower()):
+                continue               # the robot kept a non-English voice
+            name = status.get("name") or status.get("voice_id") or kw
+            out(f"  [Furhat voice: {name}{f' ({lang})' if lang else ''}]")
+            return status
+        out(f"  [Furhat voice: could not switch to {language}. Pass --voice <name> "
+            "or pick an English voice in the Furhat settings.]")
+        return None
 
     def _listen_async(self, no_speech_timeout: float):
         ac = self.client.async_client
