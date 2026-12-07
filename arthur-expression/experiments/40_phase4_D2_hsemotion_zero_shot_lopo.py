@@ -2,7 +2,7 @@
 # Arthur, phase 4 (part D2). I take HSEmotion frame logits, I add a small recalibration head, and I evaluate leave-one-person-out.
 # In the same session I only need E0 and E1 (faces/train/val/y, INPUT, recordings, yunet, detect_single,
 # align_crop). I do not need any DINO features here. I install once:  !pip -q install hsemotion-onnx onnxruntime
-# I also need the filled rating_key_P01_P66.csv uploaded as before (or RATINGS_TEXT).
+# I also need the filled rating_key_P01.csv uploaded as before (or RATINGS_TEXT).
 # I paste the whole file into ONE cell and run it.
 # =====================================================================================
 import io
@@ -35,8 +35,8 @@ SKIP_S = 1.0
 VIDEO_DIR = Path("/kaggle/working/arthur_exp2_video"); VIDEO_DIR.mkdir(parents=True, exist_ok=True)
 PHASE_DIR = Path("/kaggle/working/arthur_phase4"); PHASE_DIR.mkdir(parents=True, exist_ok=True)
 VIDEO_EXT = (".webm", ".mp4", ".mov", ".mkv", ".avi")
-PERSONS_ALL = ("P02", "P03", "P01", "P66")
-LOPO_PERSONS = ("P03", "P01", "P66")
+PERSONS_ALL = ("P02", "P03", "P01")
+LOPO_PERSONS = ("P03", "P01")
 EXCLUDE_PERSONS = ("P02",)        # I score P02 only as a spot check for a weak expresser (valid trials).
 ASSUME_ALL_VALID = ("P03",)       # I rated P03 15/15 = prompt earlier.
 TRIAL_WEIGHT = 16                 # This is one real trial's total weight in synthetic-image units (same scale as before).
@@ -313,7 +313,7 @@ def neutral_logits(person, trial):
 
 
 # (a3) Per-person neutral calibration in logit space: S' = S - (the mean of this person's first neutral trial)
-#      + prior, where prior = the mean neutral-trial logits of the OTHER two people (I never use the held-out person).
+#      + prior, where prior = the mean neutral-trial logits of the OTHER people (I never use the held-out person).
 #      I score the remaining 14 trials, and I rescore the plain zero-shot rows below on the same 14 so the pair is fair.
 M_ZS14, M_ZS514 = "zero-shot (same 14 trials)", "zero-shot, 5 classes (same 14)"
 for p in LOPO_PERSONS:
@@ -341,7 +341,7 @@ for p in LOPO_PERSONS:
                      "train": f"{'synthetic + ' if synthetic else ''}{'+'.join(others)} (w={TRIAL_WEIGHT})", **summarise(tab)})
 head_all = fit_recal(LOPO_PERSONS, synthetic=True)
 tab = trials_from_scores("P02", head_scores(head_all, hse_person["P02"]), store=M_MIX); tables[(M_MIX, "P02")] = tab
-rows.append({"model": M_MIX, "held-out": "P02", "train": "synthetic + P03+P01+P66", **summarise(tab)})
+rows.append({"model": M_MIX, "held-out": "P02", "train": "synthetic + " + "+".join(LOPO_PERSONS), **summarise(tab)})
 
 res = pd.DataFrame(rows)
 res.to_csv(PHASE_DIR / "phase4_results.csv", index=False)

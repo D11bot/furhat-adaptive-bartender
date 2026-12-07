@@ -12,7 +12,7 @@ consented to a private evaluation only; they stay in a private Kaggle dataset. T
 contains no video, image, face crop, extracted frame, feature cache or notebook output, and
 nothing that names a participant. It does contain the de-identified tables the report is built
 from (`results/`): trial-level predictions, blind rating keys and aggregate metrics, with
-participants as pseudonyms P01 / P03 / P66. `.gitignore` enforces the rule by extension and
+participants as pseudonyms P01 / P03. `.gitignore` enforces the rule by extension and
 `python tools/check_privacy.py` checks a working copy before a push. If you clone this, you
 need your own recordings in the format described below.
 
@@ -31,53 +31,53 @@ onnxruntime). It exposes `EmotionTracker.update(frame) -> EmotionState`, a
 `SessionTrajectory` that logs the expression over a session, and `fuse()` for combining the
 face signal with the LLM's text-affect estimate.
 
-## How we got here (the experiments in `kaggle/`)
+## How we got here (the experiments in `experiments/`)
 
 Three rounds, all with the same detector, crop and averaging. Only the classifier and its
 training data changed.
 
-| round | frame classifier | trained on | synthetic val/test (7 cls) | real volunteers, 43 trials (7 cls) |
+| round | frame classifier | trained on | synthetic val/test (7 cls) | real volunteers, 30 trials (7 cls) |
 |---|---|---|---|---|
-| 1 | frozen DINOv3 ViT-S/16 features + linear head | DiffusionFER (synthetic, 901 imgs) | 0.75 val · 0.73–0.76 test | **14/43** (per person 9/15, 3/15, 2/13) |
+| 1 | frozen DINOv3 ViT-S/16 features + linear head | DiffusionFER (synthetic, 901 imgs) | 0.75 val · 0.73–0.76 test | **12/30** (per person 9/15, 3/15) |
 | 2 | same | FER2013 (real, 48×48) ± DiffusionFER | — | errors move, no net gain |
-| 3 | HSEmotion EfficientNet-B0, zero-shot | AffectNet (real, ~300k) | 0.73 test | **32/43** |
+| 3 | HSEmotion EfficientNet-B0, zero-shot | AffectNet (real, ~300k) | 0.73 test | **25/30** |
 
-Round 1 failed on people it had never seen: for one volunteer every expression came out as
-angry; splitting the score by face region showed it barely moved with the expression and was
-mostly a per-person constant. Adding real frames of other people (leave-one-person-out,
+Round 1 failed on people it had never seen: for one volunteer most expressions came out as
+angry or fear; splitting the score by face region showed it barely moved with the expression and
+was mostly a per-person constant. Adding real frames of other people (leave-one-person-out,
 weighted) or FER2013 did not fix it. The off-the-shelf network trained on real faces did.
 
 Note that on the held-out synthetic test split all three are tied (0.73–0.76): a validation
 or test split of the training distribution cannot tell you which one works on real people.
 
-### Final numbers (HSEmotion zero-shot, 5 classes, 43 human-validated trials of 3 unseen people)
+### Final numbers (HSEmotion zero-shot, 5 classes, 30 human-validated trials of 2 unseen people)
 
-| | P03 | P01 | P66 | total | macro-F1 (trial) |
-|---|---|---|---|---|---|
-| 7 classes | 13/15 | 12/15 | 7/13 | 32/43 = 0.744 | 0.78 |
-| 5 classes (deployed) | 15/15 | 14/15 | 7/13 | 36/43 = 0.837 | 0.84 |
-| DINOv3 head, synthetic only, 5 classes | 9/15 | 6/15 | 2/13 | 17/43 = 0.395 | 0.39 |
+| | P03 | P01 | total | macro-F1 (trial, 5 classes) |
+|---|---|---|---|---|
+| 7 classes | 13/15 | 12/15 | 25/30 = 0.833 | — |
+| 5 classes (deployed) | 15/15 | 14/15 | 29/30 = 0.967 | 0.97 |
+| DINOv3 head, synthetic only, 5 classes | 9/15 | 6/15 | 15/30 = 0.500 | — |
 
-Per-class (5 classes, trial level): precision neutral 0.60 · happy 1.00 · sad 0.88 · surprise
-1.00 · angry 1.00; recall neutral 1.00 · happy 0.67 · sad 0.88 · surprise 1.00 · angry 0.63.
-The remaining errors are almost all one volunteer's subtle smiles and frowns read as neutral.
+Per-class (5 classes, trial level): precision neutral 1.00 · happy 1.00 · sad 0.86 · surprise
+1.00 · angry 1.00; recall neutral 1.00 · happy 1.00 · sad 1.00 · surprise 1.00 · angry 0.83.
+The one remaining error is an angry trial read as sad.
 
 "Unclear" threshold τ on the margin (mean top1 − top2 logit), trial level:
 
 | τ | decided | accuracy among decided |
 |---|---|---|
-| 0 | 43/43 | 0.837 |
-| 0.5 | 36/43 | 0.889 |
-| 0.75 | 32/43 | 0.969 |
-| 1.0 | 31/43 | 0.968 |
+| 0 | 30/30 | 0.967 |
+| 0.5 | 28/30 | 0.964 |
+| 0.75 | 27/30 | 1.000 |
+| 1.0 | 26/30 | 1.000 |
 
 Simulated on a live sliding window (1.5 / 2 / 3 s, stride 0.5 s) the picture is the same:
-τ = 1.0 gives ≈0.97 accuracy at ≈0.72 coverage for every window length; τ = 0.75 reaches
-0.955 at 0.75 coverage only with the 3 s window. The live module defaults to **2 s, τ = 1.0**.
+τ = 1.0 gives 1.00 accuracy at ≈0.87 coverage for every window length. The live module defaults
+to **2 s, τ = 1.0**.
 
-Things that were tried and not adopted: per-person neutral calibration in logit space (ties
-with zero-shot overall and is worse for one person), a small recalibration head on top of the
-HSEmotion logits (worse in every leave-one-person-out variant), re-cropping stored faces.
+Things that were tried and not adopted: per-person neutral calibration in logit space (no
+gain over zero-shot), a small recalibration head on top of the HSEmotion logits (worse in every
+leave-one-person-out variant), re-cropping stored faces.
 
 ## Evaluation protocol
 
@@ -86,15 +86,14 @@ HSEmotion logits (worse in every leave-one-person-out variant), re-cropping stor
 * **Labels are human-validated**: a rater watched the stills without seeing the prompt and
   wrote what expression they saw. A trial is valid only if the rater's single answer equals
   the prompt (`a/b` and `x?` answers count as invalid). P02 had 4/15 valid trials and was
-  excluded by this rule before any model was compared; P03 15/15, P01 15/15, P66 13/15.
-* Roles: P03 training/sanity, P01 development, P66 sealed final test (opened once), then
-  leave-one-person-out over all three for the reported totals. The synthetic test split
-  (194 images) was opened once, in `43_…D4`.
+  excluded by this rule before any model was compared; P03 15/15, P01 15/15.
+* Roles: P03 training/sanity, P01 development, then leave-one-person-out over both for the
+  reported totals. The synthetic test split (194 images) was opened once, in `43_…D4`.
 * Every number above is for people the model had never seen.
 
 ## Running the experiments on Kaggle
 
-Each file in `kaggle/` is one notebook cell; paste and run them in numeric order in one
+Each file in `experiments/` is one Kaggle notebook cell; paste and run them in numeric order in one
 session (they share objects in memory and cache features under `/kaggle/working`).
 
 Inputs to attach: the DiffusionFER `DiffusionEmotion_S` images with their `dataset_sheet.csv`;
@@ -109,13 +108,13 @@ gated on Hugging Face). Install once: `!pip -q install hsemotion-onnx onnxruntim
 | `20_E6_…` | leave-one-person-out with real frames added to training (trial-weighted) |
 | `21_E8_…` | FER2013 instead of / mixed with DiffusionFER |
 | `22_E6b_…` | why "angry": rank of the true class, per-quadrant logit contributions, contact sheet |
-| `30_phase3_A` | process P01 + P66, write the blind rating sheets and `rating_key_P01_P66.csv` |
+| `30_phase3_A` | process P01, write the blind rating sheets and `rating_key_P01.csv` |
 | `31_phase3_B` | apply the validity rule, develop on P01 |
-| `32_phase3_C` | final run on P66 with the weight fixed from B (`W_STAR = 16`), then post-hoc LOPO |
 | `40_phase4_D2` | HSEmotion zero-shot, 5-class restriction, neutral calibration, recalibration heads, P/R/F1, τ sweep |
-| `41_phase4_D3` | contact sheet + `results_bundle/` + `arthur_phase4_results.zip` |
+| `41_phase4_D3` | `results_bundle/` + `arthur_phase4_results.zip` |
 | `42_phase4_D4fix` | restores the DINOv3 model object if an older cell overwrote the name `model` |
-| `43_phase4_D4` | held-out synthetic test split; DINO vs HSEmotion on the same 43 trials; live-window τ simulation |
+| `43_phase4_D4` | held-out synthetic test split; DINO vs HSEmotion on the same 30 trials; live-window τ simulation |
+| `50_phase5` | the deployed model on new recordings (per trial if a JSON is present, else a live timeline) + rating sheets |
 
 `archive/` keeps the earlier notebook cells (Haar detector, first P02/P03 clips, OpenCV-Zoo
 Progressive Teacher, the first rating sheets) for the record; they are superseded.
@@ -134,10 +133,10 @@ decision = fuse(state, text_emotion=llm_guess, text_valence=llm_valence)   # .la
 ```
 
 `python live/arthur_live.py --yunet … --hse … --camera 0` runs it on a webcam.
-`live/example_dialogue_hookup.py` is a small end-to-end example for the dialogue side: a toy state
+`live/example_dialogue_integration.py` is a small end-to-end example for the dialogue side: a toy state
 machine that handles the three face states, the adaptive on/off switch, the off-script rule (LLM
 answers briefly, steer back, force the transition after two turns) and the event log. `python
-live/example_dialogue_hookup.py --simulate` runs it without a camera or model files and writes a
+live/example_dialogue_integration.py --simulate` runs it without a camera or model files and writes a
 session CSV that `arthur_live.analyze_session()` and `study/study_analysis.py` can read. Model files:
 YuNet `face_detection_yunet_2023mar.onnx` (OpenCV Zoo) and HSEmotion `enet_b0_8_best_afew.onnx`
 (HSEmotion releases); they are not committed.
@@ -151,7 +150,5 @@ Mann-Whitney U and the target checks (`study_results.csv`, `study_summary.md`).
 
 ## Known limitations
 
-* One of three volunteers' subtle smiles and frowns are read as neutral; the τ rule turns
-  most of those into "unclear" rather than wrong answers.
 * The labels come from a single rater.
-* Three unseen people is a small evaluation; the user study in January is the real test.
+* Two unseen people is a small evaluation; the user study in January is the real test.

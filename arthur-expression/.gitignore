@@ -1,0 +1,64 @@
+# ===================== privacy rule of this repository =====================
+# Never commit anything that shows or encodes a participant:
+#   videos, images, face crops, extracted frames, feature caches, model weights,
+#   and notebooks with outputs (outputs embed images).
+# De-identified tables are fine: results CSV/MD with pseudonyms P01/P03,
+#   trial-level predictions, rating keys (prompt + rater answer, no media).
+# Run  python tools/check_privacy.py  before every push.
+# ===========================================================================
+
+# media / recordings
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.avi
+*.m4v
+*.wav
+*.mp3
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.bmp
+*.tif
+*.tiff
+*.webp
+*.svg
+recordings/
+videos/
+crops/
+frames/
+contact_sheets/
+
+# feature caches, model weights, archives (may contain crops or face features)
+*.npy
+*.npz
+*.pt
+*.pth
+*.pkl
+*.joblib
+*.safetensors
+*.onnx
+*.zip
+*.tar
+*.tar.gz
+experiments/working/
+
+# raw recording metadata: only add arthur_meeting_*.json after checking it holds
+# nothing but segment times and prompts (no names, no file paths with names)
+arthur_meeting_*.json
+
+# notebooks: commit only with outputs cleared, under notebooks/
+#   jupyter nbconvert --clear-output --inplace <file>.ipynb
+*.ipynb
+!notebooks/*.ipynb
+
+# python / editor
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+.env
+.DS_Store
+live/models/

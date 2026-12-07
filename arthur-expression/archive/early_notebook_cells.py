@@ -1,4 +1,4 @@
-# These are my early notebook cells (October to November). I keep them for the record; the files in kaggle/ (10_... onward) replaced them.
+# These are my early notebook cells (October to November). I keep them for the record; the files in experiments/ (10_... onward) replaced them.
 # Each block below was one Kaggle cell, and I reproduce the markdown cells as comments. I do not run this as one file.
 
 # %% [markdown cell 0]

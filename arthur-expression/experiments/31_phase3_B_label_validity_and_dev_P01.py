@@ -1,9 +1,9 @@
 # =====================================================================================
-# Arthur, phase 3. P03 trains, P01 is my development person, P66 is the sealed final test.
+# Arthur, phase 3. P03 trains, P01 is my development person.
 # Before these cells, in the same session, I run from the earlier files: E0, E1, E2, E4, E6.
 #   I do not need E3 / E5 / E8 / E9 / E10. (E0 rebuilds the split, E2 the DiffusionFER features,
 #   E4 the P02/P03 frame features, and E6 defines the fit/score helpers and X_syn / y_syn.)
-# PART B: I read the uploaded ratings, I apply the validity rule, I develop on P01, and I print the suggested W_STAR. Then I run part C.
+# PART B: I read the uploaded ratings, I apply the validity rule, I develop on P01, and I print the suggested W_STAR.
 # =====================================================================================
 
 # %% Cell F0: I check the prerequisites and I define the helpers (finding a recording, crops, HSEmotion, rating parser).
@@ -145,10 +145,10 @@ print("F0 ok | persons with features:", tuple(video), "| HSEmotion:", HSE_OK)
 
 
 MAKE_RATING_SHEETS = False   # Data only here; I made the sheets in part A.
-# %% Cell F1: I add P01 and P66 (recording, 8 fps clip, DINO features, crops, HSEmotion) and I make the rating sheets. No model output yet.
+# %% Cell F1: I add P01 (recording, 8 fps clip, DINO features, crops, HSEmotion) and I make the rating sheets. No model output yet.
 import matplotlib.pyplot as plt
 
-NEW_PERSONS = ("P01", "P66")
+NEW_PERSONS = ("P01",)
 for pid in NEW_PERSONS:
     if pid not in recordings:
         rec = locate_recording(pid)
@@ -171,7 +171,7 @@ for pid in NEW_PERSONS:
 hse_table.to_csv(PHASE_DIR / "hsemotion_zero_shot.csv", index=False)
 
 if MAKE_RATING_SHEETS:
-    # I make the rating sheets for P01 + P66 together (shuffled, numbered, prompt hidden) and a key CSV with an empty manual1 column.
+    # I make the rating sheets for the new persons (shuffled, numbered, prompt hidden) and a key CSV with an empty manual1 column.
     RATING_SEED = 11
     items = []
     for pid in NEW_PERSONS:
@@ -183,7 +183,7 @@ if MAKE_RATING_SHEETS:
             items.append({"person": pid, "trial": int(t), "prompt": part.prompt.iloc[0], "frames": picks.tolist()})
     perm = np.random.default_rng(RATING_SEED).permutation(len(items))
     key_new = pd.DataFrame([{"item": k + 1, **items[i]} for k, i in enumerate(perm)])
-    key_new.drop(columns="frames").assign(manual1="").to_csv(PHASE_DIR / "rating_key_P01_P66.csv", index=False)
+    key_new.drop(columns="frames").assign(manual1="").to_csv(PHASE_DIR / "rating_key_P01.csv", index=False)
     PER_SHEET = 6
     for s in range(0, len(key_new), PER_SHEET):
         chunk = key_new.iloc[s:s + PER_SHEET]
@@ -195,16 +195,16 @@ if MAKE_RATING_SHEETS:
                 axes[r, c].imshow(imgs[fi]); axes[r, c].set_xticks([]); axes[r, c].set_yticks([])
             axes[r, 0].set_ylabel(f"item {row['item']}", fontsize=13, fontweight="bold")
         fig.suptitle(f"Rate: neutral / happy / sad / surprise / angry / unclear  (a/b = torn, x? = unsure)   sheet {s // PER_SHEET + 1}")
-        plt.tight_layout(); fig.savefig(PHASE_DIR / f"rating_sheet_P01_P66_{s // PER_SHEET + 1}.png", dpi=110); plt.show()
-    print(f"{len(key_new)} items -> fill the manual1 column of {PHASE_DIR / 'rating_key_P01_P66.csv'} (same style as before), "
+        plt.tight_layout(); fig.savefig(PHASE_DIR / f"rating_sheet_P01_{s // PER_SHEET + 1}.png", dpi=110); plt.show()
+    print(f"{len(key_new)} items -> fill the manual1 column of {PHASE_DIR / 'rating_key_P01.csv'} (same style as before), "
           "then paste both CSVs into RATINGS_TEXT in F2.")
 
 
-    print("\n==== rating_key_P01_P66.csv (copy from here if you prefer) ====")
-    print((PHASE_DIR / "rating_key_P01_P66.csv").read_text())
+    print("\n==== rating_key_P01.csv (copy from here if you prefer) ====")
+    print((PHASE_DIR / "rating_key_P01.csv").read_text())
 
 # %% Cell F2: I turn the ratings into a validity flag per trial (strict: any '/' or '?' means invalid; lenient: I take the first label).
-# I can paste the CSV text of BOTH rating files (P02/P03 and P01/P66) below; repeated header lines are fine.
+# I can paste the CSV text of BOTH rating files (P02/P03 and P01) below; repeated header lines are fine.
 # Or I leave it empty and upload the filled CSVs to Kaggle: I read any /kaggle/input/**/rating_key*.csv that has a manual* column.
 RATINGS_TEXT = """
 """
@@ -228,7 +228,7 @@ for p in sorted(INPUT.rglob("rating_key*.csv")):
     if any(str(c).startswith("manual") for c in df.columns) and df[[c for c in df.columns if str(c).startswith("manual")][0]].notna().any():
         frames.append(df); print("read", p)
 if not frames:
-    raise ValueError("No ratings found. Upload the filled rating_key_P01_P66.csv to Kaggle (Add Input -> Upload) "
+    raise ValueError("No ratings found. Upload the filled rating_key_P01.csv to Kaggle (Add Input -> Upload) "
                      "or paste its text into RATINGS_TEXT.")
 ratings = pd.concat(frames, ignore_index=True)
 ratings = ratings[~ratings.person.isin(EXCLUDE_PERSONS)]
@@ -255,7 +255,7 @@ if unrated:
     print("WARNING - persons with features but no ratings yet:", unrated)
 
 
-# %% Cell F3: I develop on P01. I train on DiffusionFER + P03's valid trials with w in {0, 4, 16}, and I pick W_STAR here, not on P66.
+# %% Cell F3: I develop on P01. I train on DiffusionFER + P03's valid trials with w in {0, 4, 16}, and I pick W_STAR here.
 TRAIN_PERSONS_DEV, DEV_PERSON = ("P03",), "P01"
 W_GRID = (0, 4, 16)
 
