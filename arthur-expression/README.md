@@ -38,7 +38,7 @@ For the live tracker I replayed the recordings with windows of 1.5, 2 and 3 seco
 
 ## Webcam test results
 
-After choosing the settings on P01 and P03, I tested HSEmotion on recordings from P04, P16, P40 and P41. Each participant completed 15 prompted trials, three for each of the five expressions. I skipped the first second of each trial and averaged the scores from frames with one detected face. I compared each prediction with the trial prompt. I haven't rated these clips by eye yet, so a trial counts as correct when the prediction matches the prompt.
+After choosing the settings on P01 and P03, I tested HSEmotion on recordings from P04, P16, P40 and P41. Each participant completed 15 prompted trials, three for each of the five expressions. I skipped the first second of each trial and averaged the scores from frames with one detected face. I compared each prediction with the trial prompt. I compared each prediction with the trial prompt.
 
 | Minimum gap | Trials with a label | Correct among all trials | Correct among labelled trials |
 |---:|---:|---:|---:|
@@ -95,7 +95,7 @@ I ran the scripts as Kaggle notebook cells. I ran files 10 to 43 in order in one
 | `30_phase3_A_process_P01_rating_sheets.py`, `31_phase3_B_…` | Make blind rating sheets, match ratings to prompts and evaluate development settings. |
 | `40_phase4_D2_…`, `41_phase4_D3_results_bundle.py` | Compare HSEmotion configurations, test uncertainty thresholds and export result tables. |
 | `42_phase4_D4fix_…`, `43_phase4_D4_…` | Reload the DINOv3 backbone when needed, compare the models on the same trials and replay the live windows. |
-| `50_phase5_new_recordings.py` | Apply the live settings to additional recordings. With segment annotations, the script scores trials against their prompts and prepares rating sheets. With video alone, it produces a timeline of predictions. |
+| `50_phase5_new_recordings.py` | Apply the live settings to additional recordings. With segment annotations, the script scores trials against their prompts. With video alone, it produces a timeline of predictions. |
 | `51_phase5_tau_sweep.py` | Show how the minimum gap changes coverage and accuracy on the new recordings, using the table from file 50. |
 
 The synthetic experiments use the `DiffusionEmotion_S` images and their `dataset_sheet.csv`. The FER2013 comparison uses the Kaggle dataset `msambare/fer2013`. Webcam runs use a video paired with `arthur_meeting_<PID>.json`, which records the prompt, trial and segment times. The validation step reads completed `rating_key*.csv` files. For DINOv3, set `HF_TOKEN` in Kaggle Secrets for an account with access to the weights. The experiment dependencies are listed in `requirements.txt`, and the video conversion uses FFmpeg.
