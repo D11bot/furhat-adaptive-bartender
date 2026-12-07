@@ -925,7 +925,7 @@ class Arthur:
             return False
         names_seed = {d.name for d in menu.MENU.values() if d.name in seed}
         names_reply = {d.name for d in menu.MENU.values() if d.name in reply}
-        return names_seed <= names_reply and names_reply <= names_seed | {"Victory Lap"} & names_seed
+        return names_reply == names_seed          # no drink dropped, no new drink added
 
     # ------------------------------------------------------------ global: customer leaves
     def wait_until_customer_leaves(self, until: Optional[float] = None, say_goodbye: bool = True) -> None:

@@ -69,3 +69,76 @@ def test_gemini_prompt_builds_without_network():
                                 "seed_welcome": "Hey. Welcome in.", "seed_question": "Something warm?"})
     assert "Humour allowed: no" in prompt and "Something warm?" in prompt
     assert schema["required"] == ["welcome", "question"]
+
+
+class FakeLLM:
+    """understand / rephrase like GeminiPhraser, scripted."""
+
+    def __init__(self, understand=None, rephrase=None):
+        self.u, self.r = list(understand or []), rephrase
+
+    def phrase(self, request, timeout_s=3.0):
+        return None, "timeout"
+
+    def understand(self, request, timeout_s=3.0):
+        return (self.u.pop(0), "ok") if self.u else (None, "timeout")
+
+    def rephrase(self, request, timeout_s=3.0):
+        return self.r(request) if self.r else (None, "timeout")
+
+
+def run_visit(llm, answers, label="neutral"):
+    arthur, robot, log, clock = make([(0, label)], answers=answers)
+    arthur.phraser = llm
+    arthur.state = "S1"
+    arthur.visit.label_at_start = label
+    arthur.visit.face_seen = True
+    arthur.run(max_visits=1, until=300)
+    return arthur, robot, log
+
+
+def test_llm_offtopic_answer_is_used_then_back_to_the_step():
+    llm = FakeLLM(understand=[
+        {"intent": "small_talk", "speech_sentiment": "neutral"},
+        {"intent": "off_topic", "speech_sentiment": "neutral", "offtopic_answer": "Canberra - I'm a bartender with hidden depths."},
+        {"intent": "order", "drink": "cloud nine", "speech_sentiment": "neutral"},
+        {"intent": "decline", "speech_sentiment": "neutral"}])
+    arthur, robot, log = run_visit(llm, ["Fine.", "What's the capital of Australia?", "Cloud Nine", "No."])
+    reply = next(t for t in robot.said if t.startswith("Canberra"))
+    assert reply.endswith("I'm happy to recommend something.")
+    assert "One Cloud Nine, coming right up." in robot.said
+
+
+def test_llm_understand_failure_falls_back_to_rules_and_logs():
+    arthur, robot, log = run_visit(FakeLLM(), ["Fine.", "Cloud Nine please", "No."])
+    assert "One Cloud Nine, coming right up." in robot.said
+    assert any(str(e["value"]).startswith("nlu:") for e in log.kinds("fallback"))
+
+
+def test_llm_cannot_override_safety():
+    llm = FakeLLM(understand=[{"intent": "small_talk", "speech_sentiment": "neutral"}])
+    arthur, robot, log = run_visit(llm, ["I want to kill myself"])
+    from dialogue import lines as L
+    assert L.SAFETY in robot.said
+
+
+def test_rephrase_valid_used_invalid_falls_back():
+    def rephrase(req):
+        if "Fine is a fine start" in req["seed"]:
+            return {"reply": "Fine works for me. Let's make it better - what can I pour you?"}, "ok"
+        return {"reply": "Have an Ice Breaker instead!"}, "ok"       # adds a drink -> rejected
+    llm = FakeLLM(understand=[], rephrase=rephrase)
+    arthur, robot, log = run_visit(llm, ["Fine.", "Cloud Nine", "No."])
+    assert "Fine works for me. Let's make it better - what can I pour you?" in robot.said
+    assert not any("Ice Breaker instead" in t for t in robot.said)
+    assert any(e["value"] == "invalid_output" for e in log.kinds("fallback"))
+
+
+def test_gemini_understand_and_rephrase_prompts_build():
+    from dialogue.llm import GeminiPhraser
+    g = GeminiPhraser.__new__(GeminiPhraser)
+    p, schema = g._prompt({"task": "understand", "state": "S3", "question": "What can I get you?", "pending": None,
+                           "mood": "angry", "history": [{"role": "arthur", "text": "Hi."}], "utterance": "a beer"})
+    assert "Cloud Nine" in p and "a beer" in p and schema["required"] == ["intent", "speech_sentiment"]
+    p, schema = g._prompt({"task": "rephrase", "state": "S5", "mood": "sad", "humour_allowed": False, "seed": "Here."})
+    assert "Humour allowed: no" in p and schema["required"] == ["reply"]

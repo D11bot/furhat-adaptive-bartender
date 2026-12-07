@@ -3,7 +3,7 @@
   python run_arthur.py --simulate                          # console only, face from the keyboard
   python run_arthur.py --simulate --camera 0               # console + Dan's webcam tracker
   python run_arthur.py --furhat 127.0.0.1 --camera 0       # virtual Furhat + webcam
-  options: --adaptive off (baseline)   --llm gemini   --ssml   --log-dir logs
+  options: --adaptive off (baseline)   --llm gemini [--llm-rephrase off]   --ssml   --log-dir logs
 
 Logs: logs/<session>.csv (Dan's SessionTrajectory format, read by
 arthur-expression/study/study_analysis.py) and logs/<session>.jsonl (all details).
@@ -64,11 +64,14 @@ def main(argv=None):
     ap.add_argument("--tau", type=float, default=1.0)
     ap.add_argument("--adaptive", choices=["on", "off"], default="on")
     ap.add_argument("--llm", choices=["off", "gemini"], default="off")
+    ap.add_argument("--llm-rephrase", choices=["on", "off"], default="on",
+                    help="with --llm gemini: also reword every scripted line (slower; off = only greeting + understanding)")
     ap.add_argument("--log-dir", default="logs")
     ap.add_argument("--idle-every", type=float, default=20.0)
     args = ap.parse_args(argv)
 
-    cfg = Config(adaptive=args.adaptive == "on", idle_gesture_every_s=args.idle_every)
+    cfg = Config(adaptive=args.adaptive == "on", idle_gesture_every_s=args.idle_every,
+                 llm_rephrase=args.llm_rephrase == "on")
     log = EventLog(adaptive=cfg.adaptive, log_dir=args.log_dir, echo=True)
 
     live = try_arthur_live()
