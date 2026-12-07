@@ -39,6 +39,18 @@
       "cwd": "${workspaceFolder}/arthur-dialogue"
     },
     {
+      "name": "Arthur: virtual Furhat (keyboard face)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/arthur-dialogue/run_arthur.py",
+      "args": [
+        "--furhat",
+        "127.0.0.1"
+      ],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}/arthur-dialogue"
+    },
+    {
       "name": "Arthur: virtual Furhat + webcam",
       "type": "debugpy",
       "request": "launch",
