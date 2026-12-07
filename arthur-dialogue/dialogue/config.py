@@ -1,0 +1,26 @@
+"""All tunable numbers in one place, so the study setup is easy to check."""
+from dataclasses import dataclass
+
+
+@dataclass
+class Config:
+    # Study switch (Dan's point 3): False = baseline, same script and menu, face ignored.
+    adaptive: bool = True
+
+    # S0 Wait
+    idle_gesture_every_s: float = 20.0       # change the idle expression roughly this often
+    idle_gesture_jitter_s: float = 4.0       # +/- random jitter so it does not look mechanical
+    voice_no_face_cooldown_s: float = 12.0   # do not repeat "step into the frame" more often than this
+    face_confirm_s: float = 0.5              # face must be seen this long before Arthur greets
+
+    # S1 Greeting
+    mood_wait_s: float = 2.0                 # wait up to this long for a confident label (module averages over 2 s)
+
+    # Global handlers
+    customer_left_s: float = 5.0             # no face for this long -> short goodbye, back to S0
+    silence_s: float = 8.0                   # silence timeout per listening turn
+    offscript_max_turns: int = 2             # steer back within two turns, then force the transition
+
+    # LLM
+    llm_timeout_s: float = 3.0               # no answer in time -> scripted seed line
+    llm_enabled: bool = True
