@@ -25,4 +25,4 @@ The experiment scripts write their tables to `/kaggle/working/` during a run. I 
 | `tau_sweep.csv` | Coverage and accuracy among labelled trials for each minimum gap, overall and for each participant. |
 | `rating_key*.csv` | Links each numbered rating-sheet item to a participant code, trial and prompt, with a column for my rating. |
 
-The rating sheets show face images, so they stay in the private evaluation workspace with the recordings and face crops.
+The phase 3 rating sheets and any optional phase 5 sheets show face images, so they stay in the private evaluation workspace with the recordings and face crops.
