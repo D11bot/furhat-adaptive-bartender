@@ -114,9 +114,19 @@ def main(argv=None):
 
     arthur = Arthur(robot, perception, log, cfg, phraser=phraser)
     arthur.stop_event = stop
-    if hasattr(perception, "status_fn"):     # webcam window shows the dialogue state too
-        perception.status_fn = lambda: (f"Arthur: {arthur.state} | mood: "
-                                        f"{arthur.visit.mood.value if arthur.visit.mood else '-'}")
+    if hasattr(perception, "status_fn"):     # webcam window: dialogue state + live transcript
+        def status():
+            last, mood = arthur.last, (arthur.visit.mood.value if arthur.visit.mood else "-")
+            return "\n".join([f"State: {arthur.state} | mood: {mood}",
+                              f"You: {last['guest'] or '-'}",
+                              f"Understood: {last['understood'] or '-'}",
+                              f"Arthur: {last['arthur'] or '-'}"])
+        perception.status_fn = status
+    if args.furhat:                          # Furhat speaks, so print the transcript in the terminal
+        def transcript(kind, text):
+            print({"guest": f"\nYou: {text}", "understood": f"  [understood: {text}]",
+                   "arthur": f"Arthur: {text}"}[kind])
+        arthur.on_transcript = transcript
     threading.Thread(target=keyboard, args=(perception, robot, utterances, stop, live, traj, args.camera is not None),
                      daemon=True).start()
 

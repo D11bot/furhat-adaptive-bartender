@@ -215,3 +215,18 @@ def test_example_3_angry_customer_with_offtopic_question():
     assert "Cold and quick, as promised" in said and lines.CHECKBACK["angry"] in said
     assert lines.FAREWELL["angry"] in said and not jokes(log)
     assert log.kinds("offscript") and log.kinds("redirected")
+
+
+def test_live_transcript_shows_heard_understood_and_said():
+    seen = []
+    arthur, robot, log, clock = make([(0, "happy")], answers=["I just passed my thesis defence!", "I'll take the Victory Lap"],
+                                     seed=3)
+    arthur.on_transcript = lambda kind, text: seen.append((kind, text))
+    arthur.state = "S1"
+    arthur.visit.label_at_start, arthur.visit.face_seen = "happy", True
+    arthur.run(max_visits=1, until=600)
+    kinds = [k for k, _ in seen]
+    assert ("guest", "I just passed my thesis defence!") in seen
+    assert any(k == "understood" and t.startswith("order: Victory Lap") for k, t in seen)
+    assert kinds.index("guest") < kinds.index("understood")
+    assert arthur.last["arthur"] == robot.said[-1]

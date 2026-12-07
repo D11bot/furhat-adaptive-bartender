@@ -10,7 +10,7 @@ S6 Check-back, S7 Farewell. Global handlers run inside every customer turn
 import random
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from . import lines, menu
 from .config import Config
@@ -83,6 +83,9 @@ class Arthur:
         self.nlu = RuleNLU()
         self.bandit = HumourBandit(self.rng)
         self.offscript = OffScriptTracker(log, self.cfg.offscript_max_turns)
+        # live transcript for the webcam window / terminal: what Furhat heard, what Arthur understood, what he said
+        self.last = {"guest": "", "understood": "", "arthur": ""}
+        self.on_transcript: Optional[Callable[[str, str], None]] = None
 
     # ------------------------------------------------------------ helpers
     def _should_stop(self, until: Optional[float]) -> bool:
@@ -99,7 +102,30 @@ class Arthur:
         self.robot.gesture(g)
         self.log.log_event("gesture", g.name)
 
+    def _note(self, kind: str, text: str) -> None:
+        self.last[kind] = text
+        if self.on_transcript is not None:
+            try:
+                self.on_transcript(kind, text)
+            except Exception:
+                pass                    # display only, never stops the dialogue
+
+    @staticmethod
+    def describe(nlu: NLU) -> str:
+        """One line for the screen: intent, drink, preferences, sentiment, rules or LLM."""
+        parts = [nlu.intent + (f": {nlu.drink}" if nlu.drink else "")
+                 + (f": {nlu.unknown_drink} (not on the menu)" if nlu.unknown_drink else "")]
+        if nlu.preferences:
+            parts.append(", ".join(f"{k}={'/'.join(v) if isinstance(v, list) else v}" for k, v in nlu.preferences.items()))
+        if nlu.occasion != "none":
+            parts.append(nlu.occasion)
+        if nlu.driving:
+            parts.append("driving")
+        parts.append(nlu.sentiment)
+        return " | ".join(parts) + f"  [{nlu.source}]"
+
     def _say(self, text: str, source: str = "seed", rate: float = 1.0) -> None:
+        self._note("arthur", text)
         self.robot.say(text, rate=rate)
         self.log.log_event("say", text, source=source, state=self.state)
         self.visit.history.append({"role": "arthur", "text": text})
@@ -612,6 +638,7 @@ class Arthur:
             text = self.robot.listen(self.cfg.silence_s)
             self._check_left()
             if not text.strip():
+                self._note("guest", "(silence)")
                 silences += 1
                 self.log.log_event("silence", silences, state=state)
                 if silences == 1:
@@ -623,7 +650,9 @@ class Arthur:
                 return NLU(text="", intent="forced")
             self.log.log_event("hear", text, state=state)
             self.visit.history.append({"role": "customer", "text": text})
+            self._note("guest", text)
             nlu = self.understand(text, state, question)
+            self._note("understood", self.describe(nlu))
             self._backchannel()
             if nlu.driving and not self.visit.driving:
                 self.visit.driving = True
@@ -632,6 +661,7 @@ class Arthur:
 
             if nlu.intent == "safety":
                 self.log.log_event("safety", state)
+                self._note("arthur", lines.SAFETY)
                 self.robot.say(lines.SAFETY, rate=0.9)        # fixed text, never from the LLM
                 self.log.log_event("say", lines.SAFETY, source="fixed", state=state)
                 self.visit.humour_off = True

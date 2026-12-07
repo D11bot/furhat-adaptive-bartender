@@ -4,6 +4,7 @@ Every source returns a moods.Reading (label + optional margin). The dialogue
 only needs read(); everything else (window, margin threshold tau = 1.0) lives
 in Dan's expression module.
 """
+import textwrap
 import threading
 import time
 from typing import Any, Callable, List, Optional, Tuple
@@ -129,8 +130,17 @@ class WebcamPerception:
             colour = (0, 200, 0) if label not in ("unclear", "no_face") else (0, 165, 255)
             cv2.putText(frame, f"{label}  (raw {getattr(st, 'raw_label', '?')}, margin {getattr(st, 'margin', 0.0):.2f})",
                         (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, colour, 2)
-            if self.status_fn is not None:
-                cv2.putText(frame, str(self.status_fn()), (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+            if self.status_fn is not None:   # dialogue state + transcript on a dark band at the bottom
+                rows = []
+                for line in str(self.status_fn()).split("\n"):
+                    rows += (textwrap.wrap(line, 62) or [""])[:3]
+                top = frame.shape[0] - 24 * len(rows) - 8
+                band = frame[top:].copy()
+                band[:] = (0, 0, 0)
+                frame[top:] = cv2.addWeighted(frame[top:], 0.35, band, 0.65, 0)
+                for i, row in enumerate(rows):
+                    cv2.putText(frame, row, (10, top + 22 + 24 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1,
+                                cv2.LINE_AA)
             cv2.imshow(self.WINDOW, frame)
             if cv2.waitKey(1) & 0xFF == ord("q"):
                 self.preview = False
