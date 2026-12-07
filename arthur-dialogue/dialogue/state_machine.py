@@ -44,8 +44,14 @@ class Arthur:
         self.state = "S0"
         self.visit = Visit()
         self._last_idle: Optional[str] = None
+        self.stop_event = None          # optional threading.Event, set it to stop run()
 
     # ------------------------------------------------------------ helpers
+    def _should_stop(self, until: Optional[float]) -> bool:
+        if self.stop_event is not None and self.stop_event.is_set():
+            return True
+        return until is not None and self.clock() >= until
+
     def _goto(self, new_state: str) -> str:
         self.log.log_event("state", f"{self.state}->{new_state}")
         self.state = new_state
@@ -64,7 +70,7 @@ class Arthur:
     def run(self, max_visits: Optional[int] = None, until: Optional[float] = None) -> None:
         visits = 0
         while max_visits is None or visits < max_visits:
-            if until is not None and self.clock() >= until:
+            if self._should_stop(until):
                 return
             if self.state == "S0":
                 nxt = self.s0_wait(until=until)
@@ -94,7 +100,7 @@ class Arthur:
         try:
             while True:
                 now = self.clock()
-                if until is not None and now >= until:
+                if self._should_stop(until):
                     return None
                 reading = self.perception.read()
 
@@ -132,7 +138,7 @@ class Arthur:
             self.robot.stop_voice_watch()
 
     def _idle_interval(self) -> float:
-        j = self.cfg.idle_gesture_jitter_s
+        j = min(self.cfg.idle_gesture_jitter_s, 0.2 * self.cfg.idle_gesture_every_s)
         return self.cfg.idle_gesture_every_s + self.rng.uniform(-j, j)
 
     # ------------------------------------------------------------ S1 Greeting
@@ -241,7 +247,7 @@ class Arthur:
         gone_since = None
         while True:
             now = self.clock()
-            if until is not None and now >= until:
+            if self._should_stop(until):
                 return
             if self.perception.read().has_face:
                 gone_since = None
