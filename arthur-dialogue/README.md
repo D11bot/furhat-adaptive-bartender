@@ -16,9 +16,9 @@ It follows `Arthur_Dialogue_Script.pdf`: **the script leads, the LLM only phrase
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                              # 40 tests, no camera / robot / key needed
+python -m pytest -q                              # 41 tests, no camera / robot / key needed
 python run_arthur.py --simulate                  # console only
-python run_arthur.py --furhat 127.0.0.1          # virtual Furhat (Realtime API enabled)
+python run_arthur.py --furhat 127.0.0.1          # virtual Furhat (Realtime API enabled), add --ssml for mood speech rate
 python run_arthur.py --simulate --adaptive off   # baseline condition for the study
 set GEMINI_API_KEY=...  &&  python run_arthur.py --simulate --llm gemini
 ```

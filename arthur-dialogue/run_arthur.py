@@ -47,6 +47,7 @@ def main(argv=None):
     ap.add_argument("--simulate", action="store_true")
     ap.add_argument("--furhat", metavar="HOST")
     ap.add_argument("--auth-key")
+    ap.add_argument("--ssml", action="store_true", help="speech rate by mood via SSML (voice must support it)")
     ap.add_argument("--adaptive", choices=["on", "off"], default="on")
     ap.add_argument("--llm", choices=["off", "gemini"], default="off")
     ap.add_argument("--log-dir", default="logs")
@@ -65,7 +66,7 @@ def main(argv=None):
             return ""
 
     if args.furhat:
-        robot = FurhatRobot(args.furhat, args.auth_key)
+        robot = FurhatRobot(args.furhat, args.auth_key, ssml=args.ssml)
         robot.inject_voice = lambda: None
     else:
         robot = ConsoleRobot(listen_fn=listen)

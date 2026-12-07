@@ -58,7 +58,7 @@ class FurhatRobot:
     """
 
     def __init__(self, host: str = "127.0.0.1", auth_key: Optional[str] = None,
-                 voice: Optional[str] = None, language: str = "en-US"):
+                 voice: Optional[str] = None, language: str = "en-US", ssml: bool = False):
         from furhat_realtime_api import FurhatClient, Events  # imported here so tests run without it
         self._Events = Events
         self.client = FurhatClient(host, auth_key)
@@ -68,6 +68,7 @@ class FurhatRobot:
         self.client.request_listen_config(languages=[language])
         self._voice = threading.Event()
         self._watching = False
+        self.ssml = ssml   # only switch on for voices that support SSML (e.g. Polly / Azure)
 
         async def on_hear_start(_ev):
             self._voice.set()
@@ -87,8 +88,7 @@ class FurhatRobot:
             stop_user_end=True, no_speech_timeout=no_speech_timeout, end_speech_timeout=1.0))
 
     def say(self, text: str, rate: float = 1.0) -> None:
-        if abs(rate - 1.0) > 1e-6:
-            # Speech rate via SSML where the voice supports it (e.g. Polly / Azure voices).
+        if self.ssml and abs(rate - 1.0) > 1e-6:
             text = f'<prosody rate="{int(rate * 100)}%">{text}</prosody>'
         self.client.request_speak_text(text, wait=True, abort=True)
 
