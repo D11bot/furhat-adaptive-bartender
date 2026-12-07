@@ -38,7 +38,7 @@ For the live tracker I replayed the recordings with windows of 1.5, 2 and 3 seco
 
 ## Webcam test results
 
-After choosing the settings on P01 and P03, I tested HSEmotion on recordings from P04, P16, P40 and P41. Each participant completed 15 prompted trials, three for each of the five expressions. I skipped the first second of each trial and averaged the scores from frames with one detected face. I compared each prediction with the trial prompt. I compared each prediction with the trial prompt.
+After choosing the settings on P01 and P03, I tested HSEmotion on recordings from P04, P16, P40 and P41. Each participant completed 15 prompted trials, three for each of the five expressions. I skipped the first second of each trial and averaged the scores from frames with one detected face. I compared each prediction with the trial prompt.
 
 | Minimum gap | Trials with a label | Correct among all trials | Correct among labelled trials |
 |---:|---:|---:|---:|
