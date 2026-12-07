@@ -1,10 +1,7 @@
 # =====================================================================================
-# Arthur, phase 4 (part D4). I compute the numbers that our revised project plan promises and that were still missing:
-#   (i)   Metric 1(a): the held-out DiffusionEmotion TEST split (194 images, never used before), DINO heads + HSEmotion zero-shot
-#   (ii)  Metric 1(b): DINO versus HSEmotion on the SAME 43 human-validated trials, same P/R/F1 (leave-one-person-out)
-#   (iii) Metric 1(c): I re-tune tau for the LIVE sliding window by simulating the window on the recordings
-#   (iv)  I bundle everything into results_bundle plus a zip and I print the download path.
-# I run this in ONE cell after: E0, E1, E2 (model + feat_train), E4 or part A/B (DINO frame features), D2 (HSEmotion objects).
+# I evaluate DINOv3 and HSEmotion on the held-out synthetic test images and the same valid recorded trials.
+# I also compare window lengths and confidence thresholds for the live tracker.
+# Run E0, E1, E2, E4 (or the phase 3 feature cells) and D2 in the same session before D4.
 # =====================================================================================
 import shutil
 import zipfile
@@ -20,8 +17,7 @@ _missing = [n for n in _need if n not in globals()]
 if _missing:
     raise RuntimeError(f"Run E0, E1, E2, E4/part A-B and D2 first. Missing: {_missing}")
 if not hasattr(model, "config"):
-    raise RuntimeError("`model` is not the DINOv3 model any more (an older D2/D3 cell overwrote it with a string). "
-                       "Fix: run a cell with `del model` then re-run E0 (it reloads DINOv3), then run D4 again.")
+    raise RuntimeError("D4 needs the DINOv3 backbone in `model`. Run the D4-fix cell to reload it, then rerun D4.")
 OUT = PHASE_DIR / "results_bundle"; OUT.mkdir(parents=True, exist_ok=True)
 SEED = globals().get("SEED", 42)
 TRIAL_WEIGHT_DINO = 16
@@ -78,10 +74,10 @@ S5h = S_te_hse.copy(); S5h[:, mask5] = -np.inf
 test_rows.append(test_row("HSEmotion zero-shot (no DiffusionEmotion training)", S_te_hse.argmax(1), S5h.argmax(1)))
 heldout = pd.DataFrame(test_rows)
 heldout.to_csv(OUT / "04_heldout_diffusionemotion_test.csv", index=False)
-print("(i) Held-out DiffusionEmotion test split (used once):")
+print("(i) Held-out DiffusionEmotion test split:")
 display(heldout)
 
-# ================= (ii) DINO on the same 43 valid trials, leave-one-person-out, same metrics =================
+# (ii) I compare both models using the same five classes, held-out participants and valid trials.
 M_DINO_SYN, M_DINO_MIX = "DINO: DiffusionEmotion only", "DINO: DiffusionEmotion + others (w=16)"
 
 
@@ -111,7 +107,7 @@ for p in LOPO_PERSONS:
     cmp_rows.append({"model": M_ZS5 + " [HSEmotion]", "held-out": p, **summarise(tables[(M_ZS5, p)])})
 cmp = pd.DataFrame(cmp_rows)
 cmp.to_csv(OUT / "05_dino_vs_hsemotion_same_trials.csv", index=False)
-print("\n(ii) DINO vs HSEmotion, same 43 valid trials, 5 classes, leave-one-person-out:")
+print("\n(ii) DINO vs HSEmotion, matched valid trials, 5 classes, leave-one-person-out:")
 display(cmp)
 prf_cmp = []
 for label in (M_DINO_SYN, M_DINO_MIX, M_ZS5):
@@ -161,19 +157,19 @@ display(wt.pivot(index="tau", columns="window_s", values=["coverage", "accuracy_
 ok = wt[(wt.accuracy_among_decided >= 0.95) & (wt.coverage >= 0.70)].sort_values(["window_s", "tau"])
 if len(ok):
     rec = ok.sort_values(["coverage"], ascending=False).iloc[0]
-    print(f"Smallest tau meeting >=95% accuracy at >=70% coverage: window {rec.window_s} s, tau = {rec.tau} "
-          f"(coverage {rec.coverage}, accuracy {rec.accuracy_among_decided}) -> use these in arthur_live.py")
+    print(f"Highest coverage at >=95% accuracy among decided windows and >=70% coverage: window {rec.window_s} s, tau = {rec.tau} "
+          f"(coverage {rec.coverage}, accuracy {rec.accuracy_among_decided})")
 else:
-    print("No (window, tau) pair meets >=95% @ >=70% - report the best trade-off and relax the metric or widen the window.")
+    print("All tested settings fall below either 95% accuracy among decided windows or 70% coverage.")
 
 # ================= (iv) Bundle =================
 summary_add = f"""
 
 ## Added by D4 ({datetime.now():%Y-%m-%d %H:%M})
-### (i) Held-out DiffusionEmotion test split (194 images, used once)
+### (i) Held-out DiffusionEmotion test split ({len(y_te)} images)
 {heldout.to_string(index=False)}
 
-### (ii) DINO vs HSEmotion on the same 43 human-validated trials (5 classes, leave-one-person-out)
+### (ii) DINO vs HSEmotion on the same manually validated trials (5 classes, leave-one-person-out)
 {cmp.to_string(index=False)}
 
 ### (iii) tau for the live sliding window (coverage / accuracy among decided)

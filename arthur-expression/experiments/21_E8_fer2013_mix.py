@@ -1,7 +1,7 @@
-# %% Cell E8: real faces of many identities. I mix FER2013 with DiffusionFER and I test on P02 + P03 (all 30 trials).
+# %% Cell E8: I compare FER2013, DiffusionFER and a mix of the two on 30 trials from P02 and P03.
 # I attach the Kaggle dataset "msambare/fer2013" as input (train/<class>/*.jpg, 48x48 grey).
 # I need in memory: E0, E2 (extract_from_images, tqdm), E4 (VIDEO_DIR), E6 (video, X_syn, y_syn, make_head,
-# decision_scores, trial_table, NAME_TO_ID, LABELS, CLASS_NAMES, SEED). I do not touch P01 here.
+# decision_scores, trial_table, NAME_TO_ID, LABELS, CLASS_NAMES, SEED).
 from PIL import Image
 from sklearn.metrics import confusion_matrix
 
@@ -43,7 +43,7 @@ else:
 
 # --- 3. I train a head on each training mix and I score P02 + P03. ---
 def fit_blocks(blocks):
-    """I take blocks as a list of (X, y, per-sample weight) and I fit one head on all of them."""
+    """Fit one classifier on the combined blocks of features, labels and sample weights."""
     X = np.concatenate([b[0] for b in blocks])
     lab = np.concatenate([b[1] for b in blocks])
     w = np.concatenate([np.full(len(b[1]), float(b[2])) for b in blocks])

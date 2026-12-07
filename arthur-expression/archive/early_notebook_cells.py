@@ -1,21 +1,21 @@
-# These are my early notebook cells (October to November). I keep them for the record; the files in experiments/ (10_... onward) replaced them.
-# Each block below was one Kaggle cell, and I reproduce the markdown cells as comments. I do not run this as one file.
+# In October and November, I tested the first versions of the expression classifier in Kaggle. Later experiments are in experiments/.
+# The notebook headings and cell numbers below follow the original run order.
 
 # %% [markdown cell 0]
-# # Arthur: facial expression recognition on Kaggle
+# # Facial expression recognition for Arthur
 # 
-# **First run:** I use the cropped DiffusionEmotion_S faces from Assignment 1. A frozen DINOv3 ViT-S/16 extracts one vector per face, and a linear SVM learns the seven expression labels from the CSV. I report validation accuracy, macro-F1 and the confusion matrix on this dataset.
+# I trained a linear SVM on frozen DINOv3 ViT-S/16 features from the cropped DiffusionEmotion_S faces in Assignment 1. I evaluated the seven expression labels using validation accuracy, macro-F1 and a confusion matrix.
 # 
-# **Setup for the first run:** I attach the Assignment 1 `dataset_sheet.csv` together with the cropped face images as a Kaggle Input (the unzipped folder, keeping the class sub-folders). I turn on GPU and Internet, I allow this notebook to use the `HF_TOKEN` secret from my tracking project, and I Run All. The Hugging Face account needs access to the model. I do not need to change the config unless several CSVs with the same name are mounted or I use a local model folder.
+# In Kaggle, attach the unzipped image folders and dataset_sheet.csv, enable GPU and internet access, and add HF_TOKEN under Secrets for the gated checkpoint. CSV_PATH and MODEL_DIR can point to a specific CSV or a local checkpoint.
 # 
-# I adapted the CSV labels, the image-path checks, the stratified split and the evaluation from my Assignment 1 Task 2. The DINOv3 loading and the normalised CLS representation follow my sports-tracking project. The optional patch experiment uses four spatial regions. This is the offline perception experiment for Arthur; the live face detection and the Furhat dialogue are separate parts of the project.
+# I reused the label mapping, path checks, stratified split and evaluation from Assignment 1, Task 2. I adapted the DINOv3 feature extractor from my sports-tracking project and compared the whole-face CLS token with features pooled from four parts of the face.
 # 
 # [My sports-tracking feature extractor](https://github.com/D11bot/dinov3-sports-tracking/blob/main/src/features.py) - [DINOv3 checkpoint and access](https://huggingface.co/facebook/dinov3-vits16-pretrain-lvd1689m) - [Kaggle notebook settings](https://www.kaggle.com/docs/notebooks)
 
 # %% [markdown cell 1]
-# ## 1. I configure the run
+# ## 1. Run settings
 # 
-# A single GPU is enough. The GPU runs the frozen backbone and the SVM runs on the CPU. By default I train on the training set and report validation results. I leave the test set untouched while I decide what to use.
+# I ran the frozen backbone on one GPU and trained the SVM on the CPU. I used validation scores to choose the feature representation and kept the test split for the final evaluation.
 
 # %% [code cell 2]
 from pathlib import Path
@@ -30,12 +30,12 @@ MODEL_ID = "facebook/dinov3-vits16-pretrain-lvd1689m"
 SEED = 42
 BATCH_SIZE = 16
 COMPARE_PATCHES = True     # I compare CLS with spatial patch pooling.
-RUN_FINAL_TEST = False     # I enable this only once I have fixed my experiment choices.
+RUN_FINAL_TEST = False     # Enable this to evaluate the model selected on validation.
 
 # %% [markdown cell 3]
-# ## 2. I audit the images and I make one shared split
+# ## 2. Image audit and shared split
 # 
-# The CSV column `expression` gives the label; I use the folder name only as a cross-check. The audit keeps every row, including missing files. A relative path in the split manifest identifies each face on either teammate's machine. With the same available images in CSV order and seed 42, I reproduce the full-data Assignment 1 split.
+# I read the labels from the CSV expression column and checked them against the folder names. The audit records missing files. The split manifest uses relative paths so both teammates can use it. The CSV order and seed 42 reproduce the Assignment 1 split for the same available images.
 
 # %% [code cell 4]
 import tempfile
@@ -113,9 +113,9 @@ faces[["csv_path", "expression", "emotion_label", "split"]].to_csv(out / "split_
 display(pd.crosstab(faces["emotion_label"], faces["split"]).reindex(index=CLASS_NAMES, columns=split_ids))
 
 # %% [markdown cell 5]
-# ## 3. I load the frozen backbone
+# ## 3. Loading the frozen backbone
 # 
-# I use the image processor that comes with this checkpoint. For the online route I enable Internet and attach the Kaggle secret `HF_TOKEN` from the account that has model access. For the local route I set `MODEL_DIR` to the complete Transformers-format ViT-S/16 folder. In both cases the model code needs a compatible Transformers version.
+# I used the image processor supplied with the checkpoint. The notebook loads the model from Hugging Face with HF_TOKEN or from a local ViT-S/16 checkpoint at MODEL_DIR.
 
 # %% [code cell 6]
 import subprocess
@@ -164,9 +164,9 @@ if model.config.model_type != "dinov3_vit" or model.config.hidden_size != 384 or
 print("Backbone:", MODEL_ID, "| hidden size:", model.config.hidden_size)
 
 # %% [markdown cell 8]
-# ## 4. I extract one feature vector per cropped face
+# ## 4. Features from each cropped face
 # 
-# **CLS** is the whole-face representation from my tracking project. With `COMPARE_PATCHES=True`, the same forward pass also gives me **patch_2x2**: I divide the patch grid into four quadrants, I average the patch vectors inside each one, and I concatenate them in reading order. So the classifier can give different weights to the upper and lower face. For the first comparison I keep the data, the classifier and the settings fixed.
+# I used the CLS token as a whole-face descriptor. With COMPARE_PATCHES=True, I also averaged patch vectors within each quadrant and concatenated the four means in reading order. This gives the classifier a separate set of features for each region of the face. I kept the split, classifier and training settings the same for both descriptors.
 
 # %% [code cell 9]
 import torch.nn.functional as F
@@ -212,9 +212,9 @@ val_x = extract(val, COMPARE_PATCHES, "Validation faces")
 print("Training feature shapes:", {name: values.shape for name, values in train_x.items()})
 
 # %% [markdown cell 10]
-# ## 5. I train the classifier and I look at the validation performance
+# ## 5. Training and validation
 # 
-# I fit the scaler and the SVM on the training data only. Each row of the confusion matrix is a true expression and the diagonal counts the correct predictions. Macro-F1 gives each of the seven classes the same weight. I save the split manifest so I can share this exact split with the teammate working on the LLM side.
+# I fitted the scaler and SVM on the training split. The confusion matrix shows the predictions for each labelled class, and macro-F1 gives all seven classes equal weight. I saved the split manifest so my teammate could use the same images.
 
 # %% [code cell 11]
 import json
@@ -274,9 +274,9 @@ processor.save_pretrained(out / "image_processor")
 print("Selected by validation macro-F1:", selected, "| Files:", out)
 
 # %% [markdown cell 12]
-# ## 6. I predict the expression of one face
+# ## 6. Predicting one validation example
 # 
-# I try the saved classifier on one validation face. Later I can pass a webcam face crop through the same processor, feature extractor and classifier. The labels describe the visible expressions in the dataset.
+# I passed one cropped validation face through the saved image processor, feature extractor and classifier and compared the prediction with its CSV label.
 
 # %% [code cell 13]
 example = faces.iloc[int(val[0])]
@@ -290,7 +290,7 @@ print(f"CSV label: {example['emotion_label']} | Predicted: {CLASS_NAMES[pred_id]
 # %% [markdown cell 14]
 # ## 7. Final test and saved outputs
 # 
-# I enable `RUN_FINAL_TEST` only once I have chosen the model settings on validation. This cell evaluates only the selected classifier. I use Kaggle **Save Version** with outputs to keep the run, and I download `split_manifest.csv`, `validation_summary.csv`, the confusion matrices, `run_config.json` and the selected `.joblib` head. To use it with a webcam I keep the processor, the same frozen backbone and the same feature mode.
+# After selecting the feature representation on validation, I used RUN_FINAL_TEST for the held-out evaluation. Kaggle's Save Version keeps the split manifest, validation summary, confusion matrices, run_config.json and selected .joblib head. The webcam version uses the same image processor, frozen backbone and feature representation.
 
 # %% [code cell 15]
 if RUN_FINAL_TEST:
@@ -298,7 +298,7 @@ if RUN_FINAL_TEST:
     final_score = evaluate(selected, "test", test, heads[selected].predict(features))
     display(pd.DataFrame([final_score]).round(4))
 else:
-    print("Validation run complete. Held-out test images have not been evaluated.")
+    print("Validation complete. Set RUN_FINAL_TEST to evaluate the held-out split.")
 print("Output directory:", out)
 
 # %% [code cell 16]
@@ -368,13 +368,13 @@ with TemporaryDirectory() as temp:
     assert history.update("happy",(300,100,80,80)) == "unknown"
     history.clear()
     assert history.update("sad",box) == "unknown"
-    print("Detector loaded; temporal voting, face-change reset and missing-face reset passed.")
+    print("Detector loaded. Checks passed for temporal voting and the two history resets.")
 
 # %% [code cell 18]
 # Arthur: I test a recorded webcam clip on Kaggle.
 # I use a private input named arthur_webcam.mp4, or I enter an exact mounted path below.
 VIDEO_PATH = None
-RUN_FOLDER = None  # Optional: the directory of my own saved run that contains patch_2x2_svm.joblib.
+RUN_FOLDER = None  # Optional path to the run containing patch_2x2_svm.joblib.
 
 from pathlib import Path
 from collections import Counter, deque
@@ -416,7 +416,7 @@ def get_video_predictor():
     from torch.nn.functional import normalize
 
     cfg = json.loads((root / "run_config.json").read_text())
-    classifier = joblib.load(root / "patch_2x2_svm.joblib")  # My own saved Version 1 output.
+    classifier = joblib.load(root / "patch_2x2_svm.joblib")  # Baseline head from the first notebook run.
     prep = AutoImageProcessor.from_pretrained(root / "image_processor", local_files_only=True)
     token = os.environ.get("HF_TOKEN") or UserSecretsClient().get_secret("HF_TOKEN")
     target = "cuda" if torch.cuda.is_available() else "cpu"
@@ -672,7 +672,7 @@ print("TIGHT:",clip_ab.tight.value_counts().to_dict())
 print("PAD20:",clip_ab.pad20.value_counts().to_dict())
 
 # %% [code cell 21]
-# I score the prompted clips automatically. I upload the single download arthur_prompts.zip as a private Input.
+# I scored the prompted clips from the private Kaggle input arthur_prompts.zip.
 PROMPT_INPUT = None  # Optional path to one arthur_prompts.zip or arthur_prompt_manifest.json.
 import json
 import re
@@ -766,7 +766,7 @@ def score_prompts(source=None):
     if len(scored):
         for name in ("raw_vote","stable_vote"):
             right = int(scored[name].eq(scored.prompt).sum())
-            print(f"Prompt agreement ({name}): {right}/{len(scored)} clips; unknowns count in the denominator.")
+            print(f"Prompt agreement ({name}): {right}/{len(scored)} clips (including unknown predictions).")
         display(pd.crosstab(scored.prompt,scored.stable_vote))
     print("Speaking is an unscored probe. See its frame counts and annotated review video.")
     table.to_csv(results/"prompt_summary.csv",index=False)
@@ -826,7 +826,7 @@ with TemporaryDirectory() as tmp:
     ], check=True)
     annotate_clip(video_8fps, p02_dir, predict)
 
-# I first look at the first angry segment, and I skip the first 1 s as in the earlier evaluation rule.
+# I inspected the first angry segment after its one-second lead-in.
 frames = pd.read_csv(p02_dir / "predictions.csv")
 trial = next(s for s in recordings["P02"]["segments"] if s["prompt"] == "angry")
 part = frames.loc[
@@ -849,7 +849,7 @@ rows = []
 for segment in recordings["P02"]["segments"]:
     prompt = segment["prompt"]
     if prompt == "speaking":
-        continue  # I analyse the ordering segment separately; it is not one of the 15 expressions.
+        continue  # The 15 expression trials were scored separately from the speaking segment.
 
     # Same as before: I skip the first 1 s of every segment.
     part = frames.loc[
@@ -882,7 +882,7 @@ print("Predictions for the 3 angry segments:",
       p02_summary.loc[p02_summary["prompt"] == "angry", "prediction"].tolist())
 
 # %% [markdown cell 26]
-# I look at the remaining 286 frames: how many have no face, and how many have more than one face? This tells me whether I should look at missed detections next, or at things in the picture that were wrongly boxed as faces.
+# For the 286 frames without exactly one detected face, I counted how often Haar returned zero or multiple boxes.
 
 # %% [code cell 27]
 parts = []
@@ -938,7 +938,7 @@ plt.tight_layout()
 plt.show()
 
 # %% [markdown cell 29]
-# This is about annotate_clip() in the notebook. The Haar detector looks for the face from scratch in every frame and does not track the box from the previous frame. Even if the person hardly moves, one frame can pass the detection and the next one can be missed. As soon as a detection is missed, the code outputs unknown and clears the last 5 frames of expression history. So one missed frame also affects the stability of the next few frames. This explains why there was always a person in the picture and yet all 15 segments ended up as unknown.
+# Haar searches each frame independently. A missed detection sets the output to unknown and clears the five-frame voting window. In this recording, all 15 segments received an unknown prediction.
 
 # %% [code cell 30]
 import subprocess
@@ -977,7 +977,7 @@ try:
 
         ok, image = cap.retrieve()
         if not ok:
-            raise RuntimeError(f"I could not read frame {frame_id}")
+            raise RuntimeError(f"Could not read frame {frame_id}")
         height, width = image.shape[:2]
         yunet.setInputSize((width, height))
         _, boxes = yunet.detect(image)
@@ -1147,11 +1147,11 @@ for s in recordings["P02"]["segments"]:
     print("After smoothing stable:", part["stable"].value_counts().to_dict())
 
 # %% [markdown cell 33]
-# Here I ran into a problem: the expression features learned from the DiffusionFER still images transfer only partly to P02's real webcam recording, especially for sad. This difference between the training data and the real use case is usually called the domain gap.
+# I compared predictions before and after voting to see where the classifier trained on DiffusionFER struggled on the webcam recording.
 # 
-# The most convincing case is the three sad segments: 94 frames had exactly one face, and not a single frame was classified as sad by the model. So the problem appears before the voting. On the other hand, all three of P02's neutral segments were right, and two of the three surprise segments too. So some expressions already transfer, and some work very badly on this participant.
+# Across the three P02 segments prompted as sad, the detector found one face in 94 frames. The frame classifier predicted sad in 0 of those 94 frames. At segment level, it correctly classified all three neutral segments and two of the three surprise segments.
 # 
-# One more key point: when the model processes video, it still only sees single still faces. So it is worth checking how much the faces labelled sad in DiffusionFER differ from a real person doing sad on request, in expression intensity, personal habits and crop framing.
+# The frame classifier processes each webcam crop separately. The sad trials already show errors at this stage, before the five-frame vote.
 
 # %% [code cell 34]
 from tempfile import TemporaryDirectory
@@ -1159,7 +1159,7 @@ from tempfile import TemporaryDirectory
 p03_faces = []
 
 with TemporaryDirectory() as tmp:
-    # As for P02, I convert to 8 fps so the video frames line up with the seconds in the JSON.
+    # I also sampled P03 at 8 fps to match the annotation times.
     clip = Path(tmp) / "P03_8fps.mp4"
     subprocess.run([
         "ffmpeg", "-y", "-loglevel", "error",
@@ -1181,7 +1181,7 @@ with TemporaryDirectory() as tmp:
                 cap.set(cv2.CAP_PROP_POS_FRAMES, frame_id)
                 ok, frame = cap.read()
                 if not ok:
-                    raise RuntimeError(f"I could not read frame {frame_id} of P03")
+                    raise RuntimeError(f"Could not read frame {frame_id} of P03")
 
                 boxes = yunet_boxes(yunet, frame)
                 if len(boxes) == 1:
@@ -1226,7 +1226,7 @@ for s in recordings["P03"]["segments"]:
         & (p03_frames["video_seconds"] < s["end_s"])
     ]
     if part.empty:
-        raise ValueError(f"Trial {s['trial']} got no frames; I should check the timestamps")
+        raise ValueError(f"No frames in the scoring window for trial {s['trial']}. Check its timestamps.")
 
     votes = part["stable"].value_counts()
     prediction = votes.index[0] if votes.iloc[0] * 2 > len(part) else "unknown"
@@ -1247,16 +1247,16 @@ print("P03 segments correct:", p03_baseline["correct"].sum(), "/", len(p03_basel
 print("Results saved in:", p03_baseline_dir)
 
 # %% [markdown cell 36]
-# In P02's three sad segments the frame model never once said sad; in P03's three segments 0, 1 and 9 frames were classified as sad. In the last one the model chose sad in 9 of 32 frames, so it does pick up cues that match the training label in some frames, but not for long enough to get the whole segment right.
+# The frame classifier produced zero sad predictions in the three P02 sad trials. In the three P03 sad trials, it predicted sad in 0, 1 and 9 frames respectively. The last trial had 32 frames.
 # 
-# So what we can write in the report for now is: in six sad performances by two participants the model never recognised a whole segment correctly, and individual differences in how people perform the expression are one possible reason.
+# Across these two recordings, the segment vote matched the sad prompt in 0 of 6 trials.
 
 # %% [markdown cell 37]
-# OpenCV Zoo's Progressive Teacher. It has official pretrained weights, a Python example, and it supports seven expression classes including sad and angry. It also uses YuNet, which I already have working, and it can align the face with the five landmarks that YuNet gives. So I can compare my own DINOv3 + SVM directly with a purpose-trained expression model on the same video frames.
+# I compared DINOv3 + SVM with OpenCV Zoo's pretrained Progressive Teacher on the same frames. Progressive Teacher covers seven expressions, including sad and angry, and uses five YuNet landmarks to align each face.
 
 # %% [code cell 38]
-# Kaggle: I paste this below the P02 YuNet baseline, in the same notebook session.
-# I use that cell's clean 8 fps video, its frame log and its IoU function.
+# This cell uses the P02 YuNet baseline from the same Kaggle session.
+# It reads the 8 fps video and frame log and reuses the baseline IoU calculation.
 # Reference: https://huggingface.co/opencv/facial_expression_recognition
 from collections import Counter, deque
 from pathlib import Path
@@ -1360,9 +1360,9 @@ p02_fer_comparison.to_csv(out_fer / "P02_trial_comparison.csv", index=False)
 print("Saved:", out_fer / "P02_trial_comparison.csv")
 
 # %% [code cell 39]
-# This is a Kaggle notebook extension. I run it after the P03 crop cell and the P02 YuNet baseline.
-# Today: TRAIN_P03. Later, in the same session: run_final_p01(arthur_run).
-# In a later session I can select a saved run with MODE = "TEST_P01" and SAVED_RUN.
+# This experiment uses the P03 crops and the P02 YuNet baseline.
+# TRAIN_P03 fits the new head. run_final_p01(arthur_run) scores the P01 recording using the saved heads.
+# To score P01 in a later session, set MODE to TEST_P01 and SAVED_RUN to the model directory.
 MODE = "TRAIN_P03"
 SAVED_RUN = None  # The model folder (it contains run_config.json) for TEST_P01 after a restart.
 
@@ -1392,7 +1392,7 @@ ARTHUR_WORK = Path("/kaggle/working")
 
 
 def source_head_and_processor_dir():
-    # The restored model contains the measured baseline classifier, but no training images.
+# The saved baseline directory holds the classifier and its image processor.
     folder = globals().get("RUN_FOLDER")
     folders = [Path(folder)] if folder else []
     folders += [ARTHUR_WORK / "furhat_emotion/run-jomtqp9f"]
@@ -1454,8 +1454,8 @@ def source_training_set(encode_batch):
     if "patch_2x2" in cache and "train" in globals() and "y" in globals():
         return np.asarray(cache["patch_2x2"]), np.asarray(y)[train]
 
-    # I reconstruct the notebook's original split from the CSV order and the three rows
-    # marked missing in its saved dataset audit. I only open the images assigned to train.
+# I reconstructed the split from the original CSV order and the three rows listed as missing
+# in the saved audit. This step reads the images in the training split.
     configured = globals().get("CSV_PATH")
     sheets = ([Path(configured)] if configured else
               [p for p in ARTHUR_INPUT.rglob("dataset_sheet.csv") if "__MACOSX" not in p.parts])
@@ -1610,7 +1610,7 @@ def train_p03_validate_p02():
     webcam_y = [ARTHUR_LABELS.index(item["label"]) for item in p03_faces]
     webcam_x = np.concatenate([encode_batch([r["image"].convert("RGB") for r in p03_faces[i:i+16]])
                                for i in range(0, len(p03_faces), 16)])
-    print(f"Training: {len(source_y)} DiffusionFER + {len(webcam_y)} P03 frames; "
+    print(f"Training: {len(source_y)} DiffusionFER + {len(webcam_y)} P03 frames from "
           f"{len(set(r['trial'] for r in p03_faces))} P03 trials.", flush=True)
     # The clone keeps the baseline settings and refits both the scaler and the seven-class SVM.
     candidate = clone(base_head).fit(np.concatenate([source_x, webcam_x]), np.r_[source_y, webcam_y])
@@ -1663,7 +1663,7 @@ def locate_final_recording(temp):
 
 
 def run_final_p01(selected_run):
-    # I call this only after freezing the model choice on P02. No fitting happens here.
+# I used the models selected on P02 to score the held-out P01 recording.
     folder = Path(selected_run)
     encode_batch, _ = arthur_encoder(folder / "image_processor")
     destination = Path(mkdtemp(prefix="arthur_P01_final_", dir=ARTHUR_WORK))

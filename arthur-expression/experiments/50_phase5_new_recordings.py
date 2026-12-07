@@ -1,11 +1,9 @@
 # =====================================================================================
-# Arthur, phase 5. I run the DEPLOYED model (HSEmotion zero-shot, 5 classes, 2 s mean, tau = 1.0) on new recordings.
-# Self-contained: I paste this into ONE cell in a fresh Kaggle session. I need nothing from earlier cells.
-# Inputs: the new recordings attached as Kaggle input, in the usual format (arthur_meeting_<PID>.json with
-#   "segments" next to its video). A video WITHOUT a JSON is also fine: then I cannot score trials, so I run the
-#   live tracker over the whole video and print a timeline instead.
-# Install once:  !pip -q install hsemotion-onnx onnxruntime
-# Outputs go to /kaggle/working/arthur_phase5, zipped, and I print the download path at the end.
+# I evaluate the five-class HSEmotion model on new recordings. With a trial manifest, I compare
+# predictions with the prompts. For standalone videos, I summarise predictions in two-second windows.
+# Attach the videos and any arthur_meeting_<PID>.json manifests to a fresh Kaggle session.
+# Install the model with !pip -q install hsemotion-onnx onnxruntime.
+# The tables and any private rating sheets are saved in /kaggle/working/arthur_phase5.
 # =====================================================================================
 import io
 import json
@@ -26,12 +24,12 @@ from hsemotion_onnx.facial_emotions import HSEmotionRecognizer
 
 # ---------------- Config ----------------
 NEW_PERSONS = None                 # None = I take every PID I find under /kaggle/input that is not in SKIP; or a list like ["P04", "P05"].
-SKIP = ("P01", "P02", "P03")  # already evaluated: I never process these again
+SKIP = ("P01", "P02", "P03")  # recordings evaluated in earlier phases
 TAU = 1.0                          # the deployed "unclear" threshold on the mean top1 - top2 logit
-SKIP_S = 1.0                       # I ignore the first second of every prompted trial, as in every earlier evaluation
+SKIP_S = 1.0                       # start scoring one second after each prompt
 WINDOW_S, STRIDE_S, MIN_FRAMES = 2.0, 0.5, 4   # the live sliding window, for videos without a JSON
 MAKE_RATING_SHEETS = True          # blind rating sheets + an empty rating key, so I can validate the labels later
-MARGIN, ALIGN_EYES = 0.10, True    # the same crop as everywhere else
+MARGIN, ALIGN_EYES = 0.10, True    # eye-aligned crop with a margin of 10% of the detection box
 DEMO_CLASSES = ("neutral", "happy", "sad", "surprise", "angry")
 CLASS_NAMES = ["neutral", "happy", "sad", "surprise", "fear", "disgust", "angry"]
 NAME_TO_ID = {n: i for i, n in enumerate(CLASS_NAMES)}
@@ -54,7 +52,7 @@ HSE_BATCH = 1 if isinstance(_bdim, int) and _bdim == 1 else 32
 
 
 def detect_single(detector, bgr):
-    """I return one YuNet row (x, y, w, h, 5 landmarks, score), or None when there are 0 or more than 1 faces."""
+    """Return a YuNet detection (box, five landmarks and score) for a single face, or None otherwise."""
     h, w = bgr.shape[:2]
     detector.setInputSize((w, h))
     _, dets = detector.detect(bgr)
@@ -64,7 +62,7 @@ def detect_single(detector, bgr):
 
 
 def align_crop(bgr, det, margin=MARGIN, align=ALIGN_EYES):
-    """I cut a square crop centred on the YuNet box, with the eyes levelled, using the same geometry as everywhere else."""
+    """Centre a square crop on the YuNet box and optionally rotate it to level the eyes."""
     x, y, w, h = map(float, det[:4])
     cx, cy = x + w / 2, y + h / 2
     side = max(w, h) * (1 + 2 * margin)
@@ -87,7 +85,7 @@ def align_crop(bgr, det, margin=MARGIN, align=ALIGN_EYES):
 
 
 def hse_logits(imgs, desc=None):
-    """I return n x 7 logits in CLASS_NAMES order (contempt dropped)."""
+    """Return the seven expression logits in CLASS_NAMES order."""
     out = np.zeros((len(imgs), 7), dtype=np.float32)
     rng_ = range(0, len(imgs), HSE_BATCH)
     for s in (tqdm(rng_, desc=desc) if desc else rng_):
@@ -98,7 +96,7 @@ def hse_logits(imgs, desc=None):
 
 
 def decide(S, restrict=DEMO_CLASSES, tau=TAU):
-    """I apply the deployed rule to a block of frame logits: mean, argmax among the kept classes, margin against tau."""
+    """Average the frame logits and compare the gap between the two highest retained scores with tau."""
     mean = S.mean(0).copy()
     mask = np.ones(7, bool); mask[[NAME_TO_ID[c] for c in restrict]] = False
     mean[mask] = -np.inf
@@ -110,7 +108,7 @@ def decide(S, restrict=DEMO_CLASSES, tau=TAU):
 
 # ---------------- Finding the recordings ----------------
 def find_recordings():
-    """I return {pid: {"video": path, "segments": [...] or None}} for every recording under /kaggle/input."""
+    """Map each participant ID under /kaggle/input to a video path and any annotated trial segments."""
     found = {}
     for j in sorted(INPUT.rglob("*.json")):
         if "__MACOSX" in j.parts:
@@ -148,7 +146,7 @@ if NEW_PERSONS:
     if missing:
         raise FileNotFoundError(f"not found under /kaggle/input: {missing}; found {sorted(recordings)}")
 if not pids:
-    raise FileNotFoundError(f"no new recordings found; all I see is {sorted(recordings)}")
+    raise FileNotFoundError(f"No new recordings found. Available IDs: {sorted(recordings)}")
 print("new recordings:", {p: ("trials" if recordings[p]["segments"] else "video only") for p in pids})
 
 
@@ -162,7 +160,7 @@ def clip_8fps(pid):
 
 
 def read_frames(pid, want):
-    """I walk the 8 fps clip once and keep (meta row, crop) for every frame where want(t) returns a segment or True."""
+    """Read the 8 fps clip and collect metadata and eligible face crops for the requested times."""
     cap = cv2.VideoCapture(str(clip_8fps(pid)))
     fps = cap.get(cv2.CAP_PROP_FPS) or 8.0
     meta, imgs, idx = [], [], -1
@@ -227,7 +225,7 @@ for pid in pids:
                         "decided_at_tau": f"{len(dec)}/{len(df)}", "coverage": round(len(dec) / len(df), 3),
                         "acc_among_decided": round(dec.correct_if_decided.mean(), 3) if len(dec) else float("nan"),
                         "no_face_frames": round(no_face, 3)})
-        print(f"\n==== {pid}: {len(df)} prompted trials (labels = prompts, NOT yet human-validated) ====")
+        print(f"\n==== {pid}: {len(df)} prompted trials scored against their prompts ====")
         print(df[["trial", "prompt", "decision", "raw", "margin", "correct_vs_prompt"]].to_string(index=False))
     else:
         # No JSON: I simulate the live tracker, one decision per 0.5 s on a 2 s window.
@@ -259,7 +257,7 @@ print(summary.to_string(index=False))
 if per_trial:
     allt = pd.concat(per_trial, ignore_index=True)
     dec = allt[allt.decided]
-    print(f"\nAll new trial persons together: {allt.correct_vs_prompt.sum()}/{len(allt)} correct vs prompt (5 classes), "
+    print(f"\nAcross all new prompted trials: {allt.correct_vs_prompt.sum()}/{len(allt)} correct vs prompt (5 classes), "
           f"decided {len(dec)}/{len(allt)}, {dec.correct_if_decided.mean():.3f} correct among decided")
     print("\nPer prompted class (vs prompt): recall = correct / prompted, precision = correct / predicted")
     rows = []
@@ -273,7 +271,7 @@ summary.to_csv(OUT / "summary_new_persons.csv", index=False)
 for pid, tl in timelines.items():
     tl.to_csv(OUT / f"timeline_{pid}.csv", index=False)
 
-# ---------------- Blind rating sheets for the new trial persons, so I can validate the labels later ----------------
+# ---------------- Blind rating sheets for reviewing prompted trials ----------------
 trial_pids = [p for p in pids if recordings[p]["segments"]]
 if MAKE_RATING_SHEETS and trial_pids:
     RATING_SEED = 11
@@ -301,7 +299,7 @@ if MAKE_RATING_SHEETS and trial_pids:
             axes[r, 0].set_ylabel(f"item {row['item']}", fontsize=13, fontweight="bold")
         fig.suptitle(f"Rate: neutral / happy / sad / surprise / angry / unclear  (a/b = torn, x? = unsure)   sheet {s // PER_SHEET + 1}")
         plt.tight_layout(); fig.savefig(OUT / f"rating_sheet_{tag}_{s // PER_SHEET + 1}.png", dpi=110); plt.close(fig)
-    print(f"\n{len(key)} rating items -> sheets rating_sheet_{tag}_*.png and the key rating_key_{tag}.csv (fill manual1, as before).")
+    print(f"\n{len(key)} rating items -> sheets rating_sheet_{tag}_*.png and the key rating_key_{tag}.csv (enter ratings in manual1).")
 
 # ---------------- Bundle ----------------
 zip_path = OUT / "arthur_phase5_results.zip"
@@ -310,4 +308,4 @@ with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
         if p.suffix in (".csv", ".png", ".md"):
             z.write(p, p.name)
 print(f"\nDOWNLOAD -> Kaggle right panel: Output -> {zip_path}")
-print("Note: the rating sheets contain faces; keep them private, never in the repo.")
+print("When generated, the rating sheets contain face images and the archive includes them. Keep that archive private.")

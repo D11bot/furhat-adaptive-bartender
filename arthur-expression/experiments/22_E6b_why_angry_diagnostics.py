@@ -1,4 +1,4 @@
-# %% Cell E6b: WHY angry? (1) I check where the true class ranks, (2) I split the logits by quadrant, (3) I look at the faces.
+# %% Cell E6b: I examine frames classified as angry using class ranks, quadrant scores and example crops.
 # I need E6 in memory (X_syn, y_syn, video, person_arrays, make_head, decision_scores, PERSONS) and, for (3),
 # E0/E1/E4 (faces, train, recordings, yunet, detect_single, align_crop, clip_8fps).
 import matplotlib.pyplot as plt
@@ -11,8 +11,7 @@ PROMPTED = ["neutral", "happy", "sad", "surprise", "angry"]
 QUADS = ["top-left", "top-right", "bottom-left", "bottom-right"]   # This is the patch_2x2 concat order from encode_patch2x2.
 D = X_syn.shape[1] // 4
 
-# (1) Where does the true class rank among the 7 scores? 0 means top. If sad is usually 2nd, the boundary is
-#     close; if it is 5th or 6th, the synthetic sad prototype is simply a different face.
+# (1) I rank the prompted class among the seven scores. Rank 0 means it was the model's first choice.
 rank_rows = []
 for person in PERSONS:
     X, lab, trials, prompts = person_arrays(person)
@@ -24,8 +23,8 @@ ranks = pd.concat(rank_rows, ignore_index=True)
 print("Rank of the prompted class among 7 scores (0 = predicted), frame counts:")
 display(pd.crosstab([ranks.person, ranks.prompted], ranks.rank_of_true))
 
-# (2) For a linear head, logit(class) = sum over quadrants of z_q . w_q + b. For each prompted class I ask which quadrant
-#     pushes the ANGRY logit up, and which pushes the TRUE class's logit down. I take the mean over that class's frames.
+# (2) For each class, the linear score is the sum of four quadrant contributions plus the intercept.
+# I average each contribution over frames with the same prompt.
 contrib_rows = []
 for person in PERSONS:
     X, lab, trials, prompts = person_arrays(person)
@@ -46,7 +45,7 @@ print("\nPer-quadrant contribution to the logit (mean over frames of the prompte
       "Upper quadrants = brows/eyes, lower = mouth.")
 display(contrib)
 
-# (3) I look with my eyes: 6 synthetic sad, 6 synthetic angry, and 6 real sad frames from each person.
+# (3) I compare six synthetic examples each of sadness and anger with six sad-prompt frames per participant.
 def synthetic_examples(label, n=6):
     ids = [i for i in train if faces.at[int(i), "emotion_label"] == label][:n]
     out = []

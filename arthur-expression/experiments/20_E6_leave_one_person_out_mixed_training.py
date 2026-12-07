@@ -1,6 +1,5 @@
-# %% Cell E6: leave-one-person-out. I add the other person's real frames to the training set and I test on this person.
-# This cell is self-contained: I use the E2/E4 objects if they are in memory, otherwise I reload their caches from disk.
-# If the caches are gone too (new container), I re-run E0, E1, E2 and E4 first (E3 and E5 are not needed), then this cell.
+# %% Cell E6: I train with synthetic images and frames from one participant, then test on the other participant.
+# This cell uses features from E2 and E4 in memory or on disk. Run E0, E1, E2 and E4 to rebuild the caches.
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -15,7 +14,7 @@ LABELS = list(range(len(CLASS_NAMES)))
 NAME_TO_ID = {n: i for i, n in enumerate(CLASS_NAMES)}
 SEED = globals().get("SEED", 42)
 VIDEO_DIR = Path("/kaggle/working/arthur_exp2_video")
-CROP, LAYER = "stored", "last"   # I keep the winners from E5.
+CROP, LAYER = "stored", "last"   # I use the crop, layer and classifier selected in E5.
 TRIAL_WEIGHTS = [0, 4, 16, 64]   # I set how much one real trial (about 32 near-duplicate frames) counts, in units of synthetic images.
 
 # --- Inputs: I look in memory first, then in the on-disk caches that E2 and E4 wrote. ---
@@ -27,8 +26,7 @@ else:
                     key=lambda p: p.stat().st_mtime)
     if not caches or not all((VIDEO_DIR / f"{p}_{s}").is_file()
                              for p in ("P02", "P03") for s in ("features.npz", "frames.csv")):
-        raise FileNotFoundError("Kernel restarted and the E2/E4 caches are not in /kaggle/working. "
-                                "Re-run E0, E1, E2, E4 (E3/E5 not needed), then this cell.")
+        raise FileNotFoundError("Missing E2/E4 caches in /kaggle/working. Run E0, E1, E2 and E4, then run E6.")
     z = np.load(caches[-1])
     X_syn, y_syn = z[f"train_{CROP}_{LAYER}"], z["y_train"]
     video = {}
@@ -47,7 +45,7 @@ def make_head(kind="logreg"):
 
 
 def decision_scores(head, X):
-    """I return n x 7 scores in CLASS_NAMES order. A class that was absent from training (for example real-only has no fear/disgust) gets -inf."""
+    """Return scores in CLASS_NAMES order with -inf for classes absent from the training data."""
     present = list(head.steps[-1][1].classes_)
     s = head.decision_function(X)
     S = np.full((len(X), len(LABELS)), -np.inf)
@@ -56,7 +54,7 @@ def decision_scores(head, X):
 
 
 def person_arrays(person):
-    """I return the features, label ids, trial ids and prompt names of one person's frames that have exactly one face."""
+    """Return features, label IDs, trial IDs and prompts for a participant's frames with one detected face."""
     df, feats = video[person]
     face = df.loc[df.face].reset_index(drop=True)
     if len(face) != len(feats[LAYER]):
@@ -65,7 +63,7 @@ def person_arrays(person):
 
 
 def fit_mixed(train_persons, trial_weight, synthetic=True):
-    """I fit a logistic head on the synthetic images (weight 1 each) plus the real frames (I spread trial_weight over each trial's frames)."""
+    """Fit a logistic head with unit weight per synthetic image. Divide trial_weight among the frames of each recorded trial."""
     Xs, ys, ws = [], [], []
     if synthetic:
         Xs.append(X_syn); ys.append(y_syn); ws.append(np.ones(len(y_syn)))

@@ -1,22 +1,27 @@
-"""
-study_analysis.py: I analyse Arthur's user study (extension C), adaptive versus non-adaptive, between-subject.
+"""Compare the adaptive and baseline conditions in Arthur's between-subjects user study.
 
-Input 1: sessions.csv, one row per participant. I fill it during the study; --template writes an empty one:
-    participant, condition, sam_pre, sam_post, q_attentive, q_appropriate, q_likeable, q_return, rec_accepted, rec_fit, log_path
-      condition      adaptive | baseline
-      sam_pre/post   1-9 (Self-Assessment Manikin valence; 9 = most positive), asked before / after the session
-      q_*            1-7 Likert ("Arthur noticed how I felt", "Arthur's reactions fitted my mood", "I liked Arthur",
-                     "I would come back")
-      rec_accepted   1 if the first drink recommendation was accepted, else 0
-      rec_fit        1-7 "the recommendation fitted my mood"
-      log_path       the session CSV written by arthur_live.SessionTrajectory (optional)
-Input 2: the per-session logs (optional). From them I get script completion, off-script redirection, the last-30 s mood and the latency.
+I wrote this script to summarise the questionnaire and session logs. The input
+is a CSV with one row per participant. The template includes two example rows
+to replace with study observations.
 
-Output: per-condition means, differences, Mann-Whitney U p-values (if scipy is installed), target checks,
-        study_results.csv + study_summary.md.
+    participant    Participant code
+    condition      adaptive or baseline
+    sam_pre/post   Self-Assessment Manikin valence before and after the session
+                   (1 to 9, with 9 the most positive)
+    q_*            Four ratings from 1 to 7 for attentiveness, appropriateness,
+                   likeability and willingness to return
+    rec_accepted   Acceptance of the first drink recommendation (1 or 0)
+    rec_fit        How well the recommendation fitted the guest's mood (1 to 7)
+    log_path       Optional CSV from SessionTrajectory
 
-    python study_analysis.py --template sessions.csv        # I write an empty template
-    python study_analysis.py sessions.csv                   # I analyse a filled sheet
+The script compares group means with the project targets. With a session log,
+it also summarises tracker coverage and processing time, the final dominant
+expression, completion events and redirections. Outputs are study_results.csv
+and study_summary.md in the working directory.
+
+From the arthur-expression directory, create a template, fill it in, then run the analysis.
+    python study/study_analysis.py --template sessions.csv
+    python study/study_analysis.py sessions.csv
 """
 import argparse
 import csv
@@ -24,12 +29,12 @@ import math
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "live"))   # I add the sibling folder live/ to the path, so `from arthur_live import ...` works in the repo layout.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "live"))   # Import the session metrics from the sibling live module.
 
 import numpy as np
 import pandas as pd
 
-TARGETS = {  # These targets come from our revised project plan (Metrics 2-4).
+TARGETS = {  # Metrics 2 to 4 in our project plan.
     "sam_delta": ("adaptive mean >= 1.0 and >= baseline + 0.5", lambda a, b: a >= 1.0 and a - b >= 0.5),
     "q_mean": ("adaptive mean >= 5/7 and >= baseline + 0.5", lambda a, b: a >= 5.0 and a - b >= 0.5),
     "rec_accepted": ("adaptive >= 0.60 and >= baseline + 0.15", lambda a, b: a >= 0.60 and a - b >= 0.15),
@@ -51,7 +56,7 @@ def write_template(path):
 
 
 def log_metrics(log_path):
-    """I derive these from a SessionTrajectory CSV; all of them are optional."""
+    """Calculate expression, timing and dialogue measures from an optional session log."""
     out = {"last_positive": np.nan, "script_complete": np.nan, "redirect_success": np.nan,
            "decided_fraction": np.nan, "mean_proc_ms": np.nan, "duration_s": np.nan}
     if not log_path or not Path(log_path).is_file():
@@ -112,12 +117,12 @@ def analyse(path):
     res.to_csv("study_results.csv", index=False)
     n_ad, n_ba = int((df.condition == "adaptive").sum()), int((df.condition == "baseline").sum())
     md = ["# Arthur user study - results", "",
-          f"Participants: adaptive n={n_ad}, baseline n={n_ba} (spec target >= 10 per condition: "
-          f"{'met' if min(n_ad, n_ba) >= 10 else 'NOT met'})", "",
+          f"The adaptive condition had {n_ad} participants and the baseline had {n_ba}. "
+          f"The study target of 10 per condition was {'met' if min(n_ad, n_ba) >= 10 else 'not met'}.", "",
           res.to_string(index=False), "",
-          "p-values: Mann-Whitney U, two-sided (NaN if scipy is not installed or n < 2). "
-          "With n~10 per group only large effects reach p < 0.05; report means, differences and the target checks "
-          "as the primary evidence and p-values as supporting."]
+          "The table gives group means, their differences (adaptive minus baseline) and the study targets. "
+          "With SciPy installed, metrics with at least two observations per group also have a two-sided "
+          "Mann-Whitney U p-value."]
     Path("study_summary.md").write_text("\n".join(md), encoding="utf-8")
     print("\n".join(md)); print("\nwritten: study_results.csv, study_summary.md")
     return res
@@ -126,7 +131,7 @@ def analyse(path):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("sessions", nargs="?", help="sessions.csv")
-    ap.add_argument("--template", metavar="PATH", help="write an empty sessions.csv template and exit")
+    ap.add_argument("--template", metavar="PATH", help="write a sessions.csv template with two example rows")
     args = ap.parse_args()
     if args.template:
         write_template(args.template)

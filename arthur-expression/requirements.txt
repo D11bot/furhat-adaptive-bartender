@@ -1,4 +1,4 @@
-# Kaggle experiment cells (kaggle/*.py). Kaggle's default image already has most of these.
+# Python dependencies for the Kaggle scripts in experiments/.
 torch
 transformers>=4.56      # DINOv3 (model_type "dinov3_vit")
 huggingface_hub
@@ -11,4 +11,4 @@ matplotlib
 tqdm
 hsemotion-onnx
 onnxruntime
-# system: ffmpeg (used to re-encode the recordings to 8 fps clips)
+# FFmpeg is a system dependency for resampling recordings to 8 fps.

@@ -1,9 +1,7 @@
 # =====================================================================================
-# Arthur, phase 3. P03 trains, P01 is my development person.
-# Before these cells, in the same session, I run from the earlier files: E0, E1, E2, E4, E6.
-#   I do not need E3 / E5 / E8 / E9 / E10. (E0 rebuilds the split, E2 the DiffusionFER features,
-#   E4 the P02/P03 frame features, and E6 defines the fit/score helpers and X_syn / y_syn.)
-# PART B: I read the uploaded ratings, I apply the validity rule, I develop on P01, and I print the suggested W_STAR.
+# I use P03 for training and P01 for development.
+# Cells E0, E1, E2, E4 and E6 prepare the split, face crops, frame features and classifier helpers.
+# In part B, I use the manually rated P01 trials to choose the training weight.
 # =====================================================================================
 
 # %% Cell F0: I check the prerequisites and I define the helpers (finding a recording, crops, HSEmotion, rating parser).
@@ -29,7 +27,7 @@ VIDEO_EXT = (".webm", ".mp4", ".mov", ".mkv", ".avi")
 
 
 def locate_recording(pid):
-    """I find arthur_meeting_<pid>.json (or any JSON with 'segments' in a folder/file named after pid) and its video."""
+    """Find a participant's video and segment manifest using the ID in the folder or filename."""
     jsons = [p for p in INPUT.rglob("*.json") if "__MACOSX" not in p.parts
              and (pid.lower() in p.stem.lower() or pid.lower() in p.parent.name.lower())]
     if not jsons:
@@ -58,7 +56,7 @@ def locate_recording(pid):
 
 
 def trial_crops(person):
-    """I return the frames inside the scored windows as (meta DataFrame, PIL crops of the one-face frames), with the same crop as E4."""
+    """Return metadata for the scored frames and aligned PIL crops for frames with one face."""
     segs = [s for s in recordings[person]["segments"] if s["prompt"] != "speaking"]
     cap = cv2.VideoCapture(str(clip_8fps(person)))
     fps = cap.get(cv2.CAP_PROP_FPS)
@@ -83,7 +81,7 @@ def trial_crops(person):
     return pd.DataFrame(meta), imgs
 
 
-# --- HSEmotion as an optional reference rater. I skip it quietly if the package is not installed. ---
+# I use HSEmotion as a reference when the model is available.
 try:
     from hsemotion_onnx.facial_emotions import HSEmotionRecognizer
     hse = HSEmotionRecognizer(model_name="enet_b0_8_best_afew")
@@ -110,7 +108,7 @@ def hse_logits(imgs):
 
 
 def hse_trials(person):
-    """I compute HSEmotion zero-shot per-trial decisions for one person, with the same mean-logit rule as the DINO heads."""
+    """Average HSEmotion logits across frames to predict one expression per trial."""
     df_c, imgs = crops[person]
     S = hse_logits(imgs)
     face = df_c.loc[df_c.face].reset_index(drop=True)
@@ -128,7 +126,7 @@ def hse_trials(person):
 
 
 def parse_rating(s):
-    """I parse one rating: 'angry' -> ('angry', False); 'sad/neutral' -> ('sad', True); 'neutral?' -> ('neutral', True); blank -> (None, True)."""
+    """Return the first label and an uncertainty flag. A slash, question mark or blank marks a rating as uncertain."""
     s = "" if pd.isna(s) else str(s).strip().lower()
     if not s:
         return None, True
@@ -141,11 +139,11 @@ if "crops" not in globals():
     crops = {}
 if "hse_table" not in globals():
     hse_table = pd.DataFrame(columns=["person", "trial", "prompt", "decision", "correct", "frame_acc", "margin"])
-print("F0 ok | persons with features:", tuple(video), "| HSEmotion:", HSE_OK)
+print("Recordings with cached features:", tuple(video), "| HSEmotion:", HSE_OK)
 
 
-MAKE_RATING_SHEETS = False   # Data only here; I made the sheets in part A.
-# %% Cell F1: I add P01 (recording, 8 fps clip, DINO features, crops, HSEmotion) and I make the rating sheets. No model output yet.
+MAKE_RATING_SHEETS = False   # Part A supplies the completed rating sheets.
+# %% Cell F1: I load the recordings and compute features and reference predictions for P01.
 import matplotlib.pyplot as plt
 
 NEW_PERSONS = ("P01",)
@@ -171,7 +169,7 @@ for pid in NEW_PERSONS:
 hse_table.to_csv(PHASE_DIR / "hsemotion_zero_shot.csv", index=False)
 
 if MAKE_RATING_SHEETS:
-    # I make the rating sheets for the new persons (shuffled, numbered, prompt hidden) and a key CSV with an empty manual1 column.
+    # I shuffle and number the trial images for blind rating and save their prompts in a separate key.
     RATING_SEED = 11
     items = []
     for pid in NEW_PERSONS:
@@ -196,25 +194,25 @@ if MAKE_RATING_SHEETS:
             axes[r, 0].set_ylabel(f"item {row['item']}", fontsize=13, fontweight="bold")
         fig.suptitle(f"Rate: neutral / happy / sad / surprise / angry / unclear  (a/b = torn, x? = unsure)   sheet {s // PER_SHEET + 1}")
         plt.tight_layout(); fig.savefig(PHASE_DIR / f"rating_sheet_P01_{s // PER_SHEET + 1}.png", dpi=110); plt.show()
-    print(f"{len(key_new)} items -> fill the manual1 column of {PHASE_DIR / 'rating_key_P01.csv'} (same style as before), "
+    print(f"{len(key_new)} items. Fill the manual1 column of {PHASE_DIR / 'rating_key_P01.csv'}, "
           "then paste both CSVs into RATINGS_TEXT in F2.")
 
 
-    print("\n==== rating_key_P01.csv (copy from here if you prefer) ====")
+    print("\n==== rating_key_P01.csv ====")
     print((PHASE_DIR / "rating_key_P01.csv").read_text())
 
-# %% Cell F2: I turn the ratings into a validity flag per trial (strict: any '/' or '?' means invalid; lenient: I take the first label).
-# I can paste the CSV text of BOTH rating files (P02/P03 and P01) below; repeated header lines are fine.
+# %% Cell F2: I turn the ratings into a validity flag per trial using either the strict or the lenient rule.
+# I can paste the CSV text of both rating files (P02/P03 and P01) below; repeated header lines are fine.
 # Or I leave it empty and upload the filled CSVs to Kaggle: I read any /kaggle/input/**/rating_key*.csv that has a manual* column.
 RATINGS_TEXT = """
 """
-VALID_RULE = "strict"            # "strict" or "lenient". I fix this before F3 and I report both in the write-up.
-ASSUME_ALL_VALID = ("P03",)      # Persons I have ALREADY checked trial by trial and found 15/15 = prompt (P03: yes).
-EXCLUDE_PERSONS = ("P02",)       # Dropped by the validity rule (4/15). I do not use P02 anywhere downstream.
+VALID_RULE = "strict"            # The strict rule requires an unambiguous match. The lenient rule uses the first label.
+ASSUME_ALL_VALID = ("P03",)      # All 15 P03 ratings matched the prompt in the manual review.
+EXCLUDE_PERSONS = ("P02",)       # Four of the 15 P02 trials met the strict rule. I exclude this recording from the primary comparison.
 import io
 
 frames = []
-for pid in ASSUME_ALL_VALID:     # I synthesise "manual1 = prompt" rows for the persons I declared all-valid.
+for pid in ASSUME_ALL_VALID:     # I reconstruct the rating rows for trials previously verified against the prompt.
     segs_ok = [s for s in recordings[pid]["segments"] if s["prompt"] != "speaking"]
     frames.append(pd.DataFrame([{"item": 0, "person": pid, "trial": int(s["trial"]), "prompt": s["prompt"],
                                  "manual1": s["prompt"]} for s in segs_ok]))
@@ -234,7 +232,7 @@ ratings = pd.concat(frames, ignore_index=True)
 ratings = ratings[~ratings.person.isin(EXCLUDE_PERSONS)]
 rater_cols = [c for c in ratings.columns if str(c).startswith("manual")]
 ratings = ratings.drop_duplicates(subset=["person", "trial"], keep="last")
-parsed = ratings[rater_cols[0]].map(parse_rating)         # I have a single rater. I would extend this line if a second column existed.
+parsed = ratings[rater_cols[0]].map(parse_rating)         # I use the first rater column for this evaluation.
 ratings["first"] = parsed.map(lambda t: t[0]); ratings["unsure"] = parsed.map(lambda t: t[1])
 ratings["valid_strict"] = ratings["first"].eq(ratings.prompt) & ~ratings.unsure
 ratings["valid_lenient"] = ratings["first"].eq(ratings.prompt)
@@ -252,7 +250,7 @@ display(validity.groupby("person")[["valid_strict", "valid_lenient"]].sum().assi
     rated=validity.groupby("person").size()))
 unrated = [p for p in video if p not in set(validity.person) and p not in EXCLUDE_PERSONS]
 if unrated:
-    print("WARNING - persons with features but no ratings yet:", unrated)
+    print("Recordings with features awaiting ratings:", unrated)
 
 
 # %% Cell F3: I develop on P01. I train on DiffusionFER + P03's valid trials with w in {0, 4, 16}, and I pick W_STAR here.
@@ -261,7 +259,7 @@ W_GRID = (0, 4, 16)
 
 
 def fit_cfg(train_persons, w):
-    """I fit a logistic head on DiffusionFER (weight 1 per image) plus each training person's VALID-trial frames (weight w per trial)."""
+    """Fit a logistic head with unit weight per DiffusionFER image and total weight w per valid recorded trial."""
     Xs, ys, ws, n_real = [X_syn], [y_syn], [np.ones(len(y_syn))], 0
     if w > 0:
         for p in train_persons:
@@ -278,7 +276,7 @@ def fit_cfg(train_persons, w):
 
 
 def evaluate(person, head=None, table=None):
-    """I turn a per-trial table (from a DINO head or a ready table) into a summary dict with all-trials and valid-only counts."""
+    """Summarise trial scores for the full set and for the subset accepted by the rater."""
     tab = table if table is not None else trial_table(person, head)[0]
     tab = tab.assign(valid=tab.trial.isin(valid_trials(person)))
     per_class = tab.groupby("prompt").correct.sum()
@@ -308,7 +306,7 @@ dev.to_csv(PHASE_DIR / f"dev_{DEV_PERSON}.csv", index=False)
 display(dev)
 dino_only = dev[dev.w != "-"]
 best = dino_only.sort_values(["valid acc", "frame_acc (valid)"], ascending=False).iloc[0]
-print(f"\nSuggested W_STAR = {best.w}  (chosen on {DEV_PERSON} valid trials). Set W_STAR in F4 by hand - do not revisit after F4.")
+print(f"\nSuggested W_STAR = {best.w}  (chosen on {DEV_PERSON} valid trials). Use this value in F4.")
 print("\nPer-trial -", best.config)
 display(dev_tables[best.config].merge(validity.loc[validity.person == DEV_PERSON, ["trial", "first", "unsure"]],
                                       on="trial").sort_values("trial"))

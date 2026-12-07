@@ -1,12 +1,10 @@
-"""
-get_models.py: I download the two model files the live module needs into live/models/ and print the demo command.
+"""Download the YuNet face detector and HSEmotion classifier to live/models/.
 
+From the arthur-expression directory, run:
+    python -m pip install -r live/requirements.txt
     python live/get_models.py
 
-Files (about 0.3 MB and 16 MB):
-    face_detection_yunet_2023mar.onnx   YuNet face detector, from Hugging Face (opencv/face_detection_yunet)
-    enet_b0_8_best_afew.onnx            HSEmotion EfficientNet-B0, from GitHub (HSE-asavchenko/face-emotion-recognition)
-Nothing else is needed: pip install numpy opencv-python onnxruntime
+The script prints the webcam command with the paths to both ONNX files.
 """
 import urllib.request
 from pathlib import Path
@@ -29,9 +27,9 @@ def main():
             print(f"already here: {dst}")
             continue
         print(f"downloading {name} ...")
-        urllib.request.urlretrieve(url, dst)            # I let a network error raise, so the message says which file failed
+        urllib.request.urlretrieve(url, dst)
         print(f"saved {dst}  ({dst.stat().st_size / 1e6:.1f} MB)")
-    print("\nNow run the webcam demo from the repo root:")
+    print("\nRun the webcam demo from the arthur-expression directory:")
     print(f'  python live/arthur_live.py --yunet "{OUT / "face_detection_yunet_2023mar.onnx"}" '
           f'--hse "{OUT / "enet_b0_8_best_afew.onnx"}" --camera 0 --log demo.csv')
 
