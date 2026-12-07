@@ -23,6 +23,10 @@ python run_arthur.py --simulate --adaptive off   # baseline condition for the st
 set GEMINI_API_KEY=...  &&  python run_arthur.py --simulate --llm gemini
 ```
 
+**VS Code:** open the repo folder, pick a Python interpreter with the requirements installed, then
+F5 → "Arthur: Simulation" / "Arthur: virtual Furhat" (breakpoints work), tests in the Testing tab.
+For Gemini copy `.env.example` to `.env` and add the key.
+
 Until the webcam module is wired in, the face comes from the keyboard:
 `/face happy|neutral|surprise|sad|angry|unclear|none`, `/voice` (someone talks off-camera), `/quit`.
 

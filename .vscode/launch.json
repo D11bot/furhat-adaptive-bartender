@@ -1,0 +1,42 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Arthur: Simulation (adaptive)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/run_arthur.py",
+      "args": ["--simulate"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Arthur: Simulation (baseline)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/run_arthur.py",
+      "args": ["--simulate", "--adaptive", "off"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Arthur: virtual Furhat",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/run_arthur.py",
+      "args": ["--furhat", "127.0.0.1"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Arthur: virtual Furhat + Gemini",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/run_arthur.py",
+      "args": ["--furhat", "127.0.0.1", "--llm", "gemini"],
+      "envFile": "${workspaceFolder}/.env",
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}
