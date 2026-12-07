@@ -81,9 +81,15 @@ class WebcamPerception:
     emotion rows that analyze_session() / study_analysis.py need. read() returns the latest state.
     """
 
-    def __init__(self, yunet: str, hse: str, camera: int = 0, tau: float = 1.0, trajectory=None):
+    WINDOW = "Arthur - webcam (q closes this window)"
+
+    def __init__(self, yunet: str, hse: str, camera: int = 0, tau: float = 1.0, trajectory=None,
+                 preview: bool = False, status_fn: Optional[Callable[[], str]] = None):
         import cv2
         from .expression import arthur_live
+        self._cv2 = cv2
+        self.preview = preview          # live window: frame, face box, label (like Dan's demo)
+        self.status_fn = status_fn      # extra line in the window, e.g. Arthur's dialogue state
         live = arthur_live()
         self.tracker = live.EmotionTracker(str(yunet), str(hse), tau=tau)
         self.cap = cv2.VideoCapture(camera)
@@ -107,6 +113,31 @@ class WebcamPerception:
                 self.state, last = st, st
                 if self.trajectory is not None:
                     self.trajectory.push(st)
+            if self.preview:
+                self._show(frame, self.state)
+
+    def _show(self, frame, st):
+        """Draw the frame like Dan's arthur_live demo. Runs in the camera thread (no second
+        camera handle needed). Any GUI problem only switches the window off, never the tracker."""
+        cv2 = self._cv2
+        try:
+            box = getattr(st, "face_box", None)
+            if box:
+                x, y, w, h = box
+                cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 200, 0), 2)
+            label = getattr(st, "label", "?")
+            colour = (0, 200, 0) if label not in ("unclear", "no_face") else (0, 165, 255)
+            cv2.putText(frame, f"{label}  (raw {getattr(st, 'raw_label', '?')}, margin {getattr(st, 'margin', 0.0):.2f})",
+                        (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, colour, 2)
+            if self.status_fn is not None:
+                cv2.putText(frame, str(self.status_fn()), (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+            cv2.imshow(self.WINDOW, frame)
+            if cv2.waitKey(1) & 0xFF == ord("q"):
+                self.preview = False
+                cv2.destroyWindow(self.WINDOW)
+        except Exception as e:
+            self.preview = False
+            print(f"  [webcam window off: {e}]")
 
     def read(self) -> Reading:
         return to_reading(self.state)
@@ -115,3 +146,8 @@ class WebcamPerception:
         self._stop.set()
         self._thread.join(timeout=1.0)
         self.cap.release()
+        if self.preview:
+            try:
+                self._cv2.destroyAllWindows()
+            except Exception:
+                pass

@@ -2,7 +2,7 @@
 
   python run_arthur.py --simulate                          # console only, face from the keyboard
   python run_arthur.py --simulate --camera 0               # console + Dan's webcam tracker
-  python run_arthur.py --furhat 127.0.0.1 --camera 0       # virtual Furhat + webcam
+  python run_arthur.py --furhat 127.0.0.1 --camera 0       # virtual Furhat + webcam (+ live window, --no-preview to hide)
   options: --adaptive off (baseline)   --llm gemini [--llm-rephrase off]   --ssml   --voice NAME   --log-dir logs
 
 Logs: logs/<session>.csv (Dan's SessionTrajectory format, read by
@@ -60,6 +60,7 @@ def main(argv=None):
     ap.add_argument("--voice", help="Furhat voice name (default: any male en-US voice, so Arthur never speaks Swedish)")
     ap.add_argument("--ssml", action="store_true", help="speech rate by mood via SSML (voice must support it)")
     ap.add_argument("--camera", type=int, help="webcam index for Dan's tracker (Windows: try 1 if 0 fails)")
+    ap.add_argument("--no-preview", action="store_true", help="with --camera: no live webcam window")
     ap.add_argument("--yunet", default=str(DEFAULT_YUNET))
     ap.add_argument("--hse", default=str(DEFAULT_HSE))
     ap.add_argument("--tau", type=float, default=1.0)
@@ -95,7 +96,8 @@ def main(argv=None):
             return ""
 
     if args.camera is not None:
-        perception = WebcamPerception(args.yunet, args.hse, camera=args.camera, tau=args.tau, trajectory=traj)
+        perception = WebcamPerception(args.yunet, args.hse, camera=args.camera, tau=args.tau, trajectory=traj,
+                                      preview=not args.no_preview)
     else:
         perception = ManualPerception("no_face")
 
@@ -112,6 +114,9 @@ def main(argv=None):
 
     arthur = Arthur(robot, perception, log, cfg, phraser=phraser)
     arthur.stop_event = stop
+    if hasattr(perception, "status_fn"):     # webcam window shows the dialogue state too
+        perception.status_fn = lambda: (f"Arthur: {arthur.state} | mood: "
+                                        f"{arthur.visit.mood.value if arthur.visit.mood else '-'}")
     threading.Thread(target=keyboard, args=(perception, robot, utterances, stop, live, traj, args.camera is not None),
                      daemon=True).start()
 

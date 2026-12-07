@@ -46,3 +46,44 @@ def test_webcam_perception_runs_dans_tracker_in_parallel(monkeypatch, tmp_path):
     traj.close()
     assert reading.label == "happy" and reading.margin == 1.5
     assert [s.label for s in traj.states[:3]] == ["no_face", "unclear", "happy"]
+
+
+def test_webcam_window_draws_frame_label_and_state(monkeypatch):
+    np = pytest.importorskip("numpy")
+    live = arthur_live()
+    shown = []
+
+    class FakeTracker:
+        def __init__(self, yunet, hse, tau=1.0):
+            pass
+
+        def update(self, frame):
+            return live.EmotionState(label="happy", raw_label="happy", margin=1.5, face_box=(10, 10, 50, 50),
+                                     t=time.monotonic())
+
+    class FakeCap:
+        def __init__(self, cam):
+            pass
+
+        def isOpened(self):
+            return True
+
+        def read(self):
+            time.sleep(0.01)
+            return True, np.zeros((120, 160, 3), dtype=np.uint8)
+
+        def release(self):
+            pass
+
+    import cv2
+    monkeypatch.setattr(live, "EmotionTracker", FakeTracker)
+    monkeypatch.setattr(cv2, "VideoCapture", FakeCap)
+    monkeypatch.setattr(cv2, "imshow", lambda name, frame: shown.append((name, frame.sum())))
+    monkeypatch.setattr(cv2, "waitKey", lambda ms: -1)
+    monkeypatch.setattr(cv2, "destroyAllWindows", lambda: None)
+    cam = WebcamPerception("y.onnx", "h.onnx", camera=0, preview=True, status_fn=lambda: "Arthur: S2 | mood: happy")
+    time.sleep(0.2)
+    cam.close()
+    assert shown and shown[-1][0] == WebcamPerception.WINDOW
+    assert shown[-1][1] > 0              # box and text were drawn on the black frame
+    assert cam.preview is True           # no GUI error switched it off
