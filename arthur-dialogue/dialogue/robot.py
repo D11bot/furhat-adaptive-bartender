@@ -17,10 +17,12 @@ class ConsoleRobot:
         self._voice = False
         self.out = out
         self.said = []        # for tests
+        self.rates = []
         self.gestures = []    # for tests
 
     def say(self, text: str, rate: float = 1.0) -> None:
         self.said.append(text)
+        self.rates.append(rate)
         tag = f" (rate {rate:.2f})" if abs(rate - 1.0) > 1e-6 else ""
         self.out(f"Arthur{tag}: {text}")
 

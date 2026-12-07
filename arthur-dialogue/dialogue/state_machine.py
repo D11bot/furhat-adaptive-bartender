@@ -13,8 +13,8 @@ from typing import List, Optional
 from . import lines
 from .config import Config
 from .events import EventLog
-from .gestures import G, pick_idle
-from .moods import NO_FACE, Mood, Reading
+from .gestures import BASELINE_STYLE, G, is_allowed, pick_idle, style_for
+from .moods import CONFIDENT, NO_FACE, UNCLEAR, Mood, Reading, policy_for
 
 
 @dataclass
@@ -137,8 +137,103 @@ class Arthur:
 
     # ------------------------------------------------------------ S1 Greeting
     def s1_greeting(self) -> str:
-        """Placeholder until the next commit."""
-        return self._goto("S2")
+        """Greet according to the mood: a joke for good moods, a casual opener for neutral,
+        calm for sad, short for angry. Then the transparency line and the opening question.
+
+        happy / surprise  -> joke         (+ mirror BigSmile / Surprise-then-Smile)
+        neutral           -> casual       (Smile, Nod)
+        sad               -> calm         (subtle ExpressSad, slow Nod, slower voice)
+        angry             -> short        (Nod, no smile) and skip the check-in -> S3
+        unclear           -> ask          (neutral lines, "How's your day going?")   [Dan 1]
+        no_face           -> small_talk   (neutral small talk, no mood adaptation)    [Dan 1]
+        adaptive off      -> neutral lines, Smile + Nod, never skips the check-in     [Dan 3]
+        """
+        cfg = self.cfg
+        self.robot.attend_user()
+        reading = self._read_mood(cfg.mood_wait_s)
+        label = reading.label
+        self.visit.label_at_start = label
+        self.log.log_event("perception", label, margin=reading.margin, used=cfg.adaptive)
+
+        if not cfg.adaptive:
+            mood, bank = None, lines.GREETING[Mood.NEUTRAL]
+        elif label in CONFIDENT:
+            mood = Mood(label)
+            bank = lines.GREETING[mood]
+        elif label == UNCLEAR:
+            mood, bank = None, lines.GREETING_UNCLEAR
+        else:
+            mood, bank = None, lines.GREETING_NO_FACE
+        self.visit.mood = mood
+        style = bank["style"]
+        welcome, question = bank[self.rng.choice("AB")]
+
+        gestures = self._greeting_gestures(mood, label)
+        transparency = lines.transparency_for(mood, label) if cfg.adaptive else lines.TRANSPARENCY_PLAYFUL
+        rate = policy_for(mood, cfg.adaptive).speech_rate
+
+        welcome, question, suggested, source = self._phrase_greeting(welcome, question, mood, label, style)
+        if suggested and cfg.adaptive and not gestures:
+            gestures = [G(suggested, 0.6)]
+
+        self.log.log_event("strategy", f"greeting:{style}")
+        if gestures:
+            self._gesture(gestures[0])
+        self._say(f"{welcome} {transparency} {question}", source=source, rate=rate)
+        for g in gestures[1:]:
+            self._gesture(g)
+
+        self.visit.greeting_style = style
+        self.visit.open_question = question
+        skip_checkin = cfg.adaptive and mood == Mood.ANGRY
+        return self._goto("S3" if skip_checkin else "S2")
+
+    def _read_mood(self, wait_s: float) -> Reading:
+        """Give the module up to wait_s (its 2 s window) to become confident."""
+        end = self.clock() + wait_s
+        reading = self.perception.read()
+        while not reading.confident and self.clock() < end:
+            self.sleep(self.TICK_S)
+            reading = self.perception.read()
+        if self.visit.label_at_start == NO_FACE and not reading.has_face:
+            return Reading(NO_FACE)
+        return reading
+
+    def _greeting_gestures(self, mood: Optional[Mood], label: str) -> List[G]:
+        if not self.cfg.adaptive:
+            return [G("Smile", 0.6), G("Nod", 0.5)]
+        if mood is None:
+            return [G("Smile", 0.5)] if label == UNCLEAR else []
+        style = style_for(mood, True)
+        if style.mirror:                       # happy, surprised, sad (concern)
+            out = list(style.mirror)
+            if mood == Mood.SAD:
+                out.append(G("Nod", 0.4, 1.6))
+            return out
+        if mood == Mood.NEUTRAL:
+            return [G("Smile", 0.7), G("Nod", 0.5)]
+        return [G("Nod", 0.5, 1.4)]           # angry: steady, no smile
+
+    def _phrase_greeting(self, welcome: str, question: str, mood: Optional[Mood], label: str, style: str):
+        """Let the LLM vary the seed greeting. Any problem -> the seed line."""
+        if self.phraser is None or not self.cfg.llm_enabled:
+            return welcome, question, None, "seed"
+        request = {
+            "state": "S1", "task": "greeting", "style": style,
+            "mood": mood.value if mood else ("unsure" if label == UNCLEAR else "unknown"),
+            "humour_allowed": style in ("joke", "casual"),
+            "seed_welcome": welcome, "seed_question": question,
+        }
+        result, reason = self.phraser.phrase(request, timeout_s=self.cfg.llm_timeout_s)
+        if result is not None:
+            w, q, g = result.get("welcome"), result.get("question"), result.get("gesture") or None
+            ok = (isinstance(w, str) and isinstance(q, str) and w.strip() and q.strip().endswith("?")
+                  and len((w + " " + q).split()) <= 40 and (g is None or is_allowed(g)))
+            if ok:
+                return w.strip(), q.strip(), g, "llm"
+            reason = "invalid_output"
+        self.log.log_event("fallback", reason, state="S1")
+        return welcome, question, None, "seed"
 
     # ------------------------------------------------------------ global: customer leaves
     def wait_until_customer_leaves(self, until: Optional[float] = None) -> None:
