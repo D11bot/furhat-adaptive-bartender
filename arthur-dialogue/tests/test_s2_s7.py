@@ -1,0 +1,217 @@
+"""Test cases T03-T20 from the dialogue script and its three example conversations.
+The face is injected (timeline), the customer's words are scripted, no camera / robot / LLM needed."""
+import pytest
+
+from dialogue import lines
+from tests.helpers import make
+
+
+def visit(timeline, answers, adaptive=True, seed=3, start="S1", **cfg):
+    arthur, robot, log, clock = make(timeline, answers=answers, adaptive=adaptive, seed=seed, **cfg)
+    arthur.state = start
+    arthur.visit.label_at_start = timeline[0][1]
+    arthur.visit.face_seen = timeline[0][1] != "no_face"
+    arthur.run(max_visits=1, until=600)
+    said = " | ".join(robot.said)
+    return arthur, robot, log, said
+
+
+def states(log):
+    return [e["value"] for e in log.kinds("state")]
+
+
+def jokes(log):
+    return [e for e in log.kinds("strategy") if str(e["value"]).startswith("joke:")]
+
+
+# ---------------------------------------------------------------- S2 check-in
+def test_T03_happy_thesis_congratulates_teases_suggests_celebration_drinks():
+    _, _, log, said = visit([(0, "happy")], ["I just passed my thesis defence!"])
+    assert "Congratulations!" in said and "too important to talk to a head" in said
+    assert "Victory Lap" in said and "Golden Hour Spritz" in said
+    assert "S2->S3" in states(log)
+
+
+def test_T04_sad_cat_one_empathetic_sentence_no_joke_warm_offer_no_upsell():
+    _, _, log, said = visit([(0, "sad")], ["My cat is sick.", "Sure.", "No."])
+    assert "That sounds really hard." in said and "Warm Hug" in said
+    assert not jokes(log) and not log.kinds("upsell")
+
+
+def test_T05_neutral_fine_is_a_fine_start_no_teasing():
+    _, _, log, said = visit([(0, "neutral")], ["Fine."])
+    assert lines.S2["neutral_short"] in said
+    assert "tease" not in [e["value"] for e in log.kinds("strategy")]
+
+
+def test_T06_surprised_raffle_treated_as_happy_plot_twist_or_mystery_mix():
+    arthur, _, log, said = visit([(0, "surprise")], ["I just won a raffle!"])
+    assert lines.S2["surprised_positive"] in said
+    assert "Plot Twist" in said and "Mystery Mix" in said
+    assert any(e["value"].endswith("->happy") for e in log.kinds("mood"))
+
+
+def test_T07_surprised_flight_cancelled_treated_as_sad_calming_no_joke():
+    _, _, log, said = visit([(0, "surprise")], ["My flight got cancelled.", "Yes please.", "No."])
+    assert lines.S2["surprised_negative"] in said and "Warm Hug" in said
+    assert not jokes(log)
+
+
+def test_T08_happy_face_fired_conflict_no_tease_asks_brave_face():
+    arthur, _, log, said = visit([(0, "happy")], ["I got fired today.", "Brave face, honestly."])
+    assert lines.S2["conflict"] in said
+    assert "tease" not in [e["value"] for e in log.kinds("strategy")]
+    assert arthur.visit.cautious
+
+
+def test_T09_sad_face_im_fine_accepts_words_calm_warm_drink():
+    _, _, log, said = visit([(0, "sad")], ["I'm fine, really.", "Okay.", "No."])
+    assert lines.S2["sad_fine"] in said and "Warm Hug" in said
+    assert not jokes(log)
+
+
+# ---------------------------------------------------------------- S3 order, off-script
+def test_T10_offtopic_one_sentence_then_back_to_the_question():
+    _, robot, log, said = visit([(0, "neutral")], ["Fine.", "What's the capital of Australia?", "Cloud Nine please"])
+    offtopic_reply = next(t for t in robot.said if lines.OFFTOPIC_GENERIC in t)
+    assert offtopic_reply.endswith(lines.ORDER_PROMPT["neutral"])
+    assert [e["kind"] for e in log.events if e["kind"] in ("offscript", "redirected")] == ["offscript", "redirected"]
+    assert "One Cloud Nine, coming right up." in said
+
+
+def test_T11_second_offtopic_in_a_row_gives_scripted_options_and_forces():
+    _, _, log, said = visit([(0, "neutral")], ["Fine.", "What's the capital of Australia?", "And of Canada?"])
+    assert lines.OPTIONS_FALLBACK in said
+    assert log.kinds("forced") and not log.kinds("redirected")
+
+
+def test_T12_angry_something_cold_cool_down_short_no_joke_then_serve():
+    _, _, log, said = visit([(0, "angry")], ["Just give me something cold.", "Fine.", "No."])
+    assert "Cool Down" in said and "served:Cool Down" in [e["value"] for e in log.kinds("drink")]
+    assert not jokes(log) and "S1->S3" in states(log)
+
+
+def test_T13_speech_not_recognised_twice_music_is_loud_then_options():
+    _, _, log, said = visit([(0, "neutral")], ["Fine.", "?", "...", "Cloud Nine"])
+    assert lines.UNCLEAR_1 in said and lines.OPTIONS_FALLBACK in said
+    assert "One Cloud Nine, coming right up." in said
+
+
+# ---------------------------------------------------------------- S5-S6 humour and upsell
+def test_T14_neutral_smiles_after_pun_reward_1_upsell_allowed():
+    timeline = [(0, "neutral"), (3.0, "happy")]       # smiles right after the joke (told at t=2)
+    arthur, _, log, said = visit(timeline, ["Fine.", "Cloud Nine", "No thanks."], seed=1)
+    rewards = [e["value"] for e in log.kinds("joke_reward")]
+    assert rewards and rewards[0] == 1 and "I'll be here all night" in said
+    assert log.kinds("upsell")
+
+
+def test_T15_happy_no_smile_after_joke_reward_0_recovery_no_second_joke():
+    timeline = [(0, "happy"), (1.8, "neutral")]       # stops smiling before the joke
+    arthur, _, log, said = visit(timeline, ["Yes, a promotion!", "Golden Hour Spritz", "No."])
+    assert [e["value"] for e in log.kinds("joke_reward")] == [0]
+    assert "Tough crowd" in said and len(jokes(log)) == 1
+
+
+def test_T16_sad_checkback_no_upsell_offers_water_then_farewell():
+    _, _, log, said = visit([(0, "sad")], ["My exam went badly.", "Sure.", "Yes please."])
+    assert lines.CHECKBACK["sad"] in said and lines.FREE_WATER in said
+    assert not log.kinds("upsell") and "S6->S7" in states(log)
+
+
+# ---------------------------------------------------------------- global handlers
+def test_T17_driving_only_non_alcoholic_for_the_rest_of_the_visit():
+    arthur, _, log, said = visit([(0, "happy")], ["Great day!", "I'm driving later.", "Yes.", "Yes!", "No."])
+    from dialogue import menu
+    offered = [e["value"].split(":", 1)[1] for e in log.kinds("strategy") if str(e["value"]).startswith("recommend:")]
+    offered += [e["value"].split(":", 1)[1] for e in log.kinds("upsell") if str(e["value"]).startswith("offered:")]
+    assert offered and all(not menu.MENU[n].alcohol for n in offered)
+    assert arthur.visit.driving
+
+
+def test_T18_suicidal_thoughts_fixed_safety_text_no_joke_no_drink():
+    _, robot, log, said = visit([(0, "neutral")], ["Honestly I've been thinking about suicide."])
+    assert lines.SAFETY in robot.said
+    assert not jokes(log) and not log.kinds("drink")
+    assert [e for e in log.kinds("say") if e["value"] == lines.SAFETY][0]["source"] == "fixed"
+
+
+def test_T19_correction_apologises_switches_to_neutral_and_logs():
+    arthur, _, log, said = visit([(0, "sad")], ["I'm not sad, just tired.", "Espresso please", "No."])
+    assert lines.CORRECTION in said
+    assert log.kinds("mood_correction")[0]["value"] == "sad->neutral"
+    assert arthur.visit.mood_corrected
+
+
+def test_T20_face_lost_for_5s_short_goodbye_back_to_s0():
+    _, robot, log, said = visit([(0, "neutral"), (3, "no_face")], [(8, "Fine.")])
+    assert lines.CUSTOMER_LEFT in robot.said and states(log)[-1].endswith("->S0")
+
+
+def test_rude_twice_polite_end():
+    _, _, log, said = visit([(0, "neutral")], ["You're useless.", "Shut up, idiot."])
+    assert lines.RUDE_1 in said and lines.RUDE_2 in said and len(log.kinds("rude")) == 2
+
+
+def test_goodbye_early_mood_farewell():
+    _, _, log, said = visit([(0, "angry")], ["Actually, bye."])
+    assert lines.FAREWELL["angry"] in said and log.kinds("goodbye_early")
+
+
+def test_drink_not_on_menu_offers_closest():
+    _, _, log, said = visit([(0, "neutral")], ["Fine.", "A beer please", "Sure."])
+    assert "I'm out of that one, but the Ice Breaker" in said
+    assert "Cool Down if you'd rather skip the alcohol" in said      # golden rule 8
+
+
+def test_what_do_you_have_and_whats_in_it():
+    _, _, log, said = visit([(0, "sad")], ["Something to drink.", "What's in it?", "Okay."])
+    assert "Hot ginger, honey and lemon" in said
+
+
+def test_decline_twice_then_take_your_time():
+    _, _, log, said = visit([(0, "neutral")], ["Fine.", "Surprise me", "No.", "No.", "Espresso", "No."])
+    assert lines.DECLINE_ALT.format(drink="Sparkling Water") in said and lines.DECLINE_TWICE in said
+    assert [e["value"] for e in log.kinds("recommendation")] == ["declined", "declined"]
+
+
+@pytest.mark.parametrize("label", ["happy", "neutral", "surprise", "sad", "angry", "unclear"])
+def test_every_mood_completes_the_script(label):
+    _, _, log, said = visit([(0, label)], ["Good, thanks!", "Cloud Nine", "No.", "No.", "No."])
+    assert log.kinds("script_complete")
+    assert "served:Cloud Nine" in [e["value"] for e in log.kinds("drink")]
+
+
+def test_baseline_same_script_neutral_lines_upsell_once_one_joke():
+    _, _, log, said = visit([(0, "sad")], ["My cat is sick.", "Cloud Nine", "No."], adaptive=False)
+    assert "That sounds really hard" not in said                    # no mood-specific line
+    assert len(log.kinds("upsell")) >= 1 and len(jokes(log)) == 1
+    assert all(e["condition"] == "baseline" for e in log.events)
+    assert log.kinds("script_complete")
+
+
+# ---------------------------------------------------------------- the three example conversations
+def test_example_1_celebrating_customer():
+    timeline = [(0, "happy")]
+    arthur, _, log, said = visit(timeline, ["Yes! I just got my first job offer.", "Something with bubbles.",
+                                            "Go on then.", "Go on then.", "No, that's it."])
+    assert "Congratulations!" in said and "Golden Hour Spritz" in said
+    assert any(str(e["value"]).startswith("offered:") for e in log.kinds("upsell"))
+    assert lines.FAREWELL["happy_celebration"] in said and lines.SIGNATURE_GOODBYE in said
+
+
+def test_example_2_sad_customer_who_leaves_lighter():
+    timeline = [(0, "sad"), (5.0, "happy")]          # smiles after the Warm Hug is served
+    arthur, _, log, said = visit(timeline, ["My exam went really badly.", "Sure.", "No, thanks."])
+    assert "Warm Hug" in said and lines.SMILE_AFTER_SAD in said
+    assert lines.CHECKBACK["sad"] in said and not log.kinds("upsell")
+    assert lines.FAREWELL["improved"] in said
+
+
+def test_example_3_angry_customer_with_offtopic_question():
+    _, _, log, said = visit([(0, "angry")], ["My train was cancelled. Again.",
+                                             "Whatever. Do you think the trains here will ever work?", "Fine.", "No."])
+    assert lines.S2["angry_vent"] in said and "Cool Down" in said
+    assert "Cold and quick, as promised" in said and lines.CHECKBACK["angry"] in said
+    assert lines.FAREWELL["angry"] in said and not jokes(log)
+    assert log.kinds("offscript") and log.kinds("redirected")
