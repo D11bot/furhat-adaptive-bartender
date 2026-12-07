@@ -61,3 +61,18 @@ def test_customer_leaves_goes_back_to_s0():
     assert arthur.state == "S0"
     assert robot.said[-1] == "Bye - come back soon!"
     assert 14.9 <= clock.now <= 15.2
+
+
+def test_voice_heard_before_s0_does_not_trigger_a_prompt():
+    from dialogue.robot import ConsoleRobot
+    from tests.helpers import FakeClock
+    from dialogue.perception import TimelinePerception
+    from dialogue.events import EventLog
+    from dialogue.state_machine import Arthur
+    clock = FakeClock()
+    robot = ConsoleRobot(out=lambda *_: None)
+    robot.inject_voice()                       # e.g. the last customer still talking while leaving
+    arthur = Arthur(robot, TimelinePerception(clock, [(0, "no_face")]), EventLog(True, log_dir=None, clock=clock),
+                    clock=clock, sleep=clock.sleep)
+    arthur.s0_wait(until=5)
+    assert not arthur.log.kinds("voice_no_face")

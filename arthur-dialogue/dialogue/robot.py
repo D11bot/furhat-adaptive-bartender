@@ -34,7 +34,7 @@ class ConsoleRobot:
         pass
 
     def start_voice_watch(self) -> None:
-        pass
+        self._voice = False          # forget voices heard before S0 started
 
     def stop_voice_watch(self) -> None:
         pass
