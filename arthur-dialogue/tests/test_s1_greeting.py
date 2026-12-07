@@ -97,3 +97,20 @@ def test_full_visit_s0_s1_then_customer_leaves():
     assert states == ["S0->S1", "S1->S2", "S2->S0"]
     assert len(log.kinds("idle")) >= 1                 # idled before the customer came
     assert robot.said[-1] == "Bye - come back soon!"
+
+
+def test_dans_emotion_state_objects_are_accepted():
+    from dataclasses import dataclass
+
+    from dialogue.perception import to_reading
+
+    @dataclass
+    class EmotionState:                     # same fields as arthur_live.EmotionState
+        label: str = "no_face"
+        raw_label: str = "no_face"
+        margin: float = 0.0
+
+    r = to_reading(EmotionState("happy", "happy", 1.7))
+    assert r.label == "happy" and r.margin == 1.7 and r.confident
+    assert to_reading(EmotionState("unclear", "sad", 0.4)).mood is None
+    assert not to_reading(EmotionState()).has_face

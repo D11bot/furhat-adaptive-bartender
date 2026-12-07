@@ -5,6 +5,7 @@ only needs read(); everything else (window, margin threshold tau = 1.0) lives
 in Dan's expression module.
 """
 import threading
+import time
 from typing import Any, Callable, List, Optional, Tuple
 
 from .moods import Reading, normalise_label
@@ -14,6 +15,8 @@ def to_reading(raw: Any) -> Reading:
     """Accepts 'happy', ('happy', 1.3), {'label': 'happy', 'margin': 1.3} or a Reading."""
     if isinstance(raw, Reading):
         return raw
+    if hasattr(raw, "label"):          # Dan's EmotionState (label, margin, raw_label, scores, ...)
+        return Reading(normalise_label(raw.label), getattr(raw, "margin", None))
     if isinstance(raw, dict):
         return Reading(normalise_label(raw.get("label")), raw.get("margin"))
     if isinstance(raw, (tuple, list)):
@@ -68,3 +71,47 @@ class CallablePerception:
             return to_reading(self.fn())
         except Exception:
             return Reading("unclear")
+
+
+class WebcamPerception:
+    """Dan's EmotionTracker on the webcam, running in its own thread next to the dialogue.
+
+    The thread reads frames, calls tracker.update(frame) (which throttles itself to ~8 fps)
+    and pushes every new EmotionState into the SessionTrajectory, so the CSV log has the
+    emotion rows that analyze_session() / study_analysis.py need. read() returns the latest state.
+    """
+
+    def __init__(self, yunet: str, hse: str, camera: int = 0, tau: float = 1.0, trajectory=None):
+        import cv2
+        from .expression import arthur_live
+        live = arthur_live()
+        self.tracker = live.EmotionTracker(str(yunet), str(hse), tau=tau)
+        self.cap = cv2.VideoCapture(camera)
+        if not self.cap.isOpened():
+            raise RuntimeError(f"Cannot open camera {camera} (on Windows try --camera 1)")
+        self.trajectory = trajectory
+        self.state = live.EmotionState()
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def _loop(self):
+        last = None
+        while not self._stop.is_set():
+            ok, frame = self.cap.read()
+            if not ok:
+                time.sleep(0.05)
+                continue
+            st = self.tracker.update(frame)
+            if st is not last:
+                self.state, last = st, st
+                if self.trajectory is not None:
+                    self.trajectory.push(st)
+
+    def read(self) -> Reading:
+        return to_reading(self.state)
+
+    def close(self):
+        self._stop.set()
+        self._thread.join(timeout=1.0)
+        self.cap.release()
