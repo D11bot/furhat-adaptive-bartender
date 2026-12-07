@@ -23,6 +23,5 @@ The experiment scripts write their tables to `/kaggle/working/` during a run. I 
 | `summary_new_persons.csv` | One row per participant. The `mode` column separates prompted trials from video timelines. |
 | `per_trial_new_persons.csv` | One row per prompted trial. `raw` is the top class and `margin` is the gap to the second class. `correct_vs_prompt` marks a top class that matches the prompt, `decided` marks a trial with a label at the minimum gap of 1.0, and `correct_if_decided` marks a labelled trial that matches the prompt. |
 | `tau_sweep.csv` | Coverage and accuracy among labelled trials for each minimum gap, overall and for each participant. |
-| `rating_key*.csv` | Links each numbered rating-sheet item to a participant code, trial and prompt, with a column for my rating. |
 
 The phase 3 rating sheets and any optional phase 5 sheets show face images, so they stay in the private evaluation workspace with the recordings and face crops.
