@@ -2,7 +2,7 @@
 
   python run_arthur.py --simulate                          # console only, face from the keyboard
   python run_arthur.py --simulate --camera 0               # console + Dan's webcam tracker
-  python run_arthur.py --furhat 127.0.0.1 --camera 0       # virtual Furhat + webcam (+ live window, --no-preview to hide)
+  python run_arthur.py --furhat 127.0.0.1 --camera 0       # virtual Furhat + webcam window + subtitle window
   options: --adaptive off (baseline)   --llm gemini [--llm-rephrase off]   --ssml   --voice NAME   --log-dir logs
 
 Logs: logs/<session>.csv (Dan's SessionTrajectory format, read by
@@ -62,6 +62,8 @@ def main(argv=None):
     ap.add_argument("--camera", type=int, help="webcam index for Dan's tracker (Windows: try 1 if 0 fails)")
     ap.add_argument("--no-preview", action="store_true", help="with --camera: no live webcam window")
     ap.add_argument("--no-mirror", action="store_true", help="show the webcam window unmirrored")
+    ap.add_argument("--no-subtitles", action="store_true",
+                    help="with --furhat: no subtitle window (the transcript goes into the webcam window instead)")
     ap.add_argument("--yunet", default=str(DEFAULT_YUNET))
     ap.add_argument("--hse", default=str(DEFAULT_HSE))
     ap.add_argument("--tau", type=float, default=1.0)
@@ -96,9 +98,17 @@ def main(argv=None):
         except queue.Empty:
             return ""
 
+    subtitles = None
+    if args.furhat and not args.no_subtitles:     # always-on-top window to put under Furhat's face
+        try:
+            from dialogue.subtitles import SubtitleWindow
+            subtitles = SubtitleWindow()
+        except Exception as e:                    # e.g. OpenCV not installed
+            print(f"  [subtitle window off: {e}]")
+
     if args.camera is not None:
         perception = WebcamPerception(args.yunet, args.hse, camera=args.camera, tau=args.tau, trajectory=traj,
-                                      preview=not args.no_preview, mirror=not args.no_mirror)
+                                      preview=not args.no_preview, mirror=not args.no_mirror, subtitles=subtitles)
     else:
         perception = ManualPerception("no_face")
 
@@ -115,13 +125,17 @@ def main(argv=None):
 
     arthur = Arthur(robot, perception, log, cfg, phraser=phraser)
     arthur.stop_event = stop
-    if hasattr(perception, "status_fn"):     # webcam window: dialogue state + live transcript
-        def status():
-            last, mood = arthur.last, (arthur.visit.mood.value if arthur.visit.mood else "-")
-            return "\n".join([f"State: {arthur.state} | mood: {mood}",
-                              f"You: {last['guest'] or '-'}",
-                              f"Understood: {last['understood'] or '-'}",
-                              f"Arthur: {last['arthur'] or '-'}"])
+    def status():                            # live transcript: subtitle window, else the webcam window
+        last, mood = arthur.last, (arthur.visit.mood.value if arthur.visit.mood else "-")
+        return "\n".join([f"State: {arthur.state} | mood: {mood}",
+                          f"You: {last['guest'] or '-'}",
+                          f"Understood: {last['understood'] or '-'}",
+                          f"Arthur: {last['arthur'] or '-'}"])
+    if subtitles is not None:
+        subtitles.status_fn = status
+        if args.camera is None:
+            subtitles.start()                # no camera thread to draw it
+    elif hasattr(perception, "status_fn"):
         perception.status_fn = status
     if args.furhat:                          # Furhat speaks, so print the transcript in the terminal
         def transcript(kind, text):
@@ -141,6 +155,8 @@ def main(argv=None):
     finally:
         if hasattr(perception, "close"):
             perception.close()
+        if subtitles is not None:
+            subtitles.close()
         log.close()
         if traj is not None:
             traj.close()

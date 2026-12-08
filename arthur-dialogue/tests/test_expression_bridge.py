@@ -129,3 +129,45 @@ def test_webcam_window_is_mirrored_but_tracker_gets_original(monkeypatch):
     cam.close()
     assert tracked[0] == 255                         # tracker sees the original
     assert shown[-1][60:, -40:].mean() == 255        # window shows the stripe on the right
+
+
+def test_camera_thread_also_draws_the_subtitle_window(monkeypatch):
+    np = pytest.importorskip("numpy")
+    live = arthur_live()
+    ticks, keys = [], []
+
+    class FakeTracker:
+        def __init__(self, yunet, hse, tau=1.0):
+            pass
+
+        def update(self, f):
+            return live.EmotionState(label="neutral", t=time.monotonic())
+
+    class FakeCap:
+        def __init__(self, cam):
+            pass
+
+        def isOpened(self):
+            return True
+
+        def read(self):
+            time.sleep(0.01)
+            return True, np.zeros((120, 160, 3), dtype=np.uint8)
+
+        def release(self):
+            pass
+
+    class FakeSubs:
+        enabled = True
+
+        def tick(self):
+            ticks.append(1)
+
+    import cv2
+    monkeypatch.setattr(live, "EmotionTracker", FakeTracker)
+    monkeypatch.setattr(cv2, "VideoCapture", FakeCap)
+    monkeypatch.setattr(cv2, "waitKey", lambda ms: keys.append(ms) or -1)
+    cam = WebcamPerception("y.onnx", "h.onnx", camera=0, preview=False, subtitles=FakeSubs())
+    time.sleep(0.15)
+    cam.close()
+    assert ticks and len(keys) >= len(ticks) - 1      # drawn and pumped from the camera thread

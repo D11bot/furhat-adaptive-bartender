@@ -31,7 +31,7 @@ pip install -r requirements.txt -r ../arthur-expression/live/requirements.txt
 python -m pytest -q                                    # 78 tests, no camera / robot / key needed
 python run_arthur.py --simulate                        # console, face from the keyboard
 python run_arthur.py --simulate --camera 0             # console + Dan's webcam tracker
-python run_arthur.py --furhat 127.0.0.1 --camera 0     # virtual Furhat (Realtime API on) + webcam + live window (--no-preview hides it); --ssml for mood speech rate
+python run_arthur.py --furhat 127.0.0.1 --camera 0     # virtual Furhat (Realtime API on) + webcam window + always-on-top subtitle window (--no-preview / --no-subtitles); --ssml for mood speech rate
 python run_arthur.py --simulate --adaptive off         # baseline condition for the study
 set GEMINI_API_KEY=...  &&  python run_arthur.py --simulate --llm gemini
 ```

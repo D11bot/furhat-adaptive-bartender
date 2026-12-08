@@ -85,13 +85,15 @@ class WebcamPerception:
     WINDOW = "Arthur - webcam (q closes this window)"
 
     def __init__(self, yunet: str, hse: str, camera: int = 0, tau: float = 1.0, trajectory=None,
-                 preview: bool = False, status_fn: Optional[Callable[[], str]] = None, mirror: bool = True):
+                 preview: bool = False, status_fn: Optional[Callable[[], str]] = None, mirror: bool = True,
+                 subtitles=None):
         import cv2
         from .expression import arthur_live
         self._cv2 = cv2
         self.preview = preview          # live window: frame, face box, label (like Dan's demo)
         self.status_fn = status_fn      # extra line in the window, e.g. Arthur's dialogue state
         self.mirror = mirror            # window only: the tracker always gets the original frame
+        self.subtitles = subtitles      # SubtitleWindow drawn from this thread (one GUI thread for both windows)
         live = arthur_live()
         self.tracker = live.EmotionTracker(str(yunet), str(hse), tau=tau)
         self.cap = cv2.VideoCapture(camera)
@@ -115,8 +117,25 @@ class WebcamPerception:
                 self.state, last = st, st
                 if self.trajectory is not None:
                     self.trajectory.push(st)
+            gui = False
             if self.preview:
                 self._show(frame, self.state)
+                gui = True
+            if self.subtitles is not None and self.subtitles.enabled:
+                self.subtitles.tick()
+                gui = True
+            if gui:
+                self._pump()
+
+    def _pump(self):
+        """One waitKey for all windows of this thread; q closes the webcam window only."""
+        cv2 = self._cv2
+        try:
+            if cv2.waitKey(1) & 0xFF == ord("q") and self.preview:
+                self.preview = False
+                cv2.destroyWindow(self.WINDOW)
+        except Exception:
+            pass
 
     def _show(self, frame, st):
         """Draw the frame like Dan's arthur_live demo. Runs in the camera thread (no second
@@ -145,9 +164,6 @@ class WebcamPerception:
                     cv2.putText(frame, row, (10, top + 22 + 24 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1,
                                 cv2.LINE_AA)
             cv2.imshow(self.WINDOW, frame)
-            if cv2.waitKey(1) & 0xFF == ord("q"):
-                self.preview = False
-                cv2.destroyWindow(self.WINDOW)
         except Exception as e:
             self.preview = False
             print(f"  [webcam window off: {e}]")
