@@ -186,7 +186,8 @@ class GeminiPhraser:
         except Exception as e:
             code = getattr(e, "code", None) or getattr(e, "status_code", None)
             if code in (429, 503):           # out of quota / overloaded: use the other model for a while
-                self._cool[model] = time.monotonic() + (30.0 if code == 429 else 5.0)
+                wait = 3600.0 if "per day" in str(e) else 30.0 if code == 429 else 5.0   # daily quota: skip it
+                self._cool[model] = time.monotonic() + wait
                 other = self._model_now()
                 if other != model and time.monotonic() - t0 < 1.2 and not _retry:
                     return self._call(prompt, schema, temperature, _retry=True)   # still time: ask the other one
