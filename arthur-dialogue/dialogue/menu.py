@@ -1,145 +1,182 @@
-"""The menu from the dialogue script: eleven drinks, seven without alcohol.
+"""Arthur's menu, loaded from data/drinks.json (edit that file, not this one).
 
-The tags feed the profile-based recommendation. In the user study every drink
-costs one token from a budget of three.
+The file also holds Julian's house picks per category (beer -> Franziskaner Weissbier, liquor -> Hennessy,
+cocktail -> Mojito, vodka -> Moscow Mule, ...), the drinks the script uses for special moments (roles) and the
+three drinks per mood for "what do you have?". Recommendation stays rule-based so the study is reproducible;
+the LLM only explains and words it.
 """
-from dataclasses import dataclass, field
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from .moods import Mood
+
+DATA = Path(__file__).resolve().parent.parent / "data" / "drinks.json"
 
 
 @dataclass(frozen=True)
 class Drink:
     name: str
-    what: str                       # what it is (for "what's in it?")
-    taste: Tuple[str, ...]          # sweet, fruity, fresh, bitter, strong, spicy, citrus, sparkling, neutral
+    category: str
+    what: str                         # description: what it is and how it tastes
+    taste: Tuple[str, ...]
     alcohol: bool
-    hot: bool
     best_for: Tuple[Mood, ...]
     aliases: Tuple[str, ...] = ()
-    zero_version: Optional[str] = None   # name of the alcohol-free version, if any
-    serve_note: str = ""                 # short phrase used when serving / recommending
+    non_alc: Optional[str] = None     # name of the alcohol-free alternative
 
     @property
-    def cold(self) -> bool:
-        return not self.hot
+    def serve_note(self) -> str:
+        """Short phrase for spoken lists: the first part of the description, lower case."""
+        first = re.split(r"[.]", self.what, maxsplit=1)[0]
+        return first[0].lower() + first[1:] if first else ""
+
+    @property
+    def warming(self) -> bool:
+        return self.category in ("whiskey", "liquor")
+
+    def to_fact(self) -> str:
+        """One line for LLM prompts."""
+        return f"{self.name} ({self.category}, {'alcoholic' if self.alcohol else 'non-alcoholic'}): {self.what}."
 
 
-H, N, S, SAD, A = Mood.HAPPY, Mood.NEUTRAL, Mood.SURPRISED, Mood.SAD, Mood.ANGRY
+def _load(path: Path = DATA):
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    menu: Dict[str, Drink] = {}
+    for d in raw["drinks"]:
+        menu[d["name"]] = Drink(
+            name=d["name"], category=d["category"], what=d["description"].rstrip("."),
+            taste=tuple(d.get("taste", ())), alcohol=bool(d["alcohol"]),
+            best_for=tuple(Mood(m) for m in d.get("moods", ())),
+            aliases=tuple(a.lower() for a in d.get("aliases", ())), non_alc=d.get("non_alcoholic"))
+    clean = lambda obj: {k: v for k, v in obj.items() if not k.startswith("_")}  # noqa: E731
+    house, words, roles, three = (clean(raw.get(k, {})) for k in ("house", "category_words", "roles", "three_by_mood"))
+    # every name the file mentions must exist, so a typo fails at start and not in the middle of a study
+    names = list(house.values()) + [n for v in roles.values() for n in (v if isinstance(v, list) else [v])] \
+        + [n for v in three.values() for n in v] + [d.non_alc for d in menu.values() if d.non_alc]
+    missing = sorted({n for n in names if n not in menu})
+    if missing:
+        raise ValueError(f"{path.name}: unknown drink name(s) {missing}")
+    return menu, house, words, roles, three
 
-MENU: Dict[str, Drink] = {d.name: d for d in [
-    Drink("Golden Hour Spritz", "a sparkling citrus spritz with orange", ("fresh", "bitter", "citrus", "sparkling"),
-          True, False, (H,), ("golden hour", "spritz", "aperol"), serve_note="sparkling, just like your mood"),
-    Drink("Victory Lap", "sparkling wine with a sugar rim", ("sweet", "sparkling"), True, False, (H,),
-          ("victory lap", "victory"), zero_version="Victory Lap Zero", serve_note="bubbles for the winner"),
-    Drink("Victory Lap Zero", "the Victory Lap without alcohol: sparkling, sweet, with a sugar rim", ("sweet", "sparkling"),
-          False, False, (H,), ("victory lap zero", "zero"), serve_note="all the bubbles, none of the alcohol"),
-    Drink("Cloud Nine", "a passion fruit mocktail with vanilla foam", ("sweet", "fruity"), False, False, (N, H),
-          ("cloud nine", "cloud 9", "passion fruit", "mocktail"), serve_note="passion fruit and vanilla foam"),
-    Drink("Ice Breaker", "gin and tonic with cucumber", ("bitter", "fresh"), True, False, (N,),
-          ("ice breaker", "icebreaker", "gin and tonic", "gin tonic", "g&t", "gin"), serve_note="gin, tonic and cucumber"),
-    Drink("Espresso", "a double shot", ("strong", "bitter"), False, True, (N,), ("espresso",),
-          serve_note="a double shot, strong as promised"),
-    Drink("Plot Twist", "a butterfly-pea lemonade that turns from blue to purple when you add lemon",
-          ("fresh", "citrus"), False, False, (S,), ("plot twist", "butterfly", "blue lemonade"),
-          serve_note="add the lemon and watch it change colour"),
-    Drink("Arthur's Mystery Mix", "my secret pick from what you like, revealed after the first sip", ("fruity",),
-          False, False, (S, H), ("mystery mix", "mystery", "secret"), serve_note="reveal after the first sip"),
-    Drink("Warm Hug", "hot ginger, honey and lemon. Like a blanket in a mug", ("sweet", "spicy"), False, True, (SAD,),
-          ("warm hug", "hug", "ginger"), serve_note="ginger, honey and lemon"),
-    Drink("Hot Chocolate", "dark hot chocolate with cinnamon", ("sweet",), False, True, (SAD,),
-          ("hot chocolate", "chocolate", "cocoa"), serve_note="dark chocolate and cinnamon"),
-    Drink("Cool Down", "cucumber-mint lemonade over ice", ("fresh",), False, False, (A,),
-          ("cool down", "cooldown", "cucumber mint", "mint lemonade"), serve_note="cucumber and mint over ice"),
-    Drink("Sparkling Water", "sparkling water with a slice of lemon", ("neutral", "sparkling"), False, False, (A,),
-          ("sparkling water", "water", "soda water", "mineral water"), serve_note="with a slice of lemon"),
-]}
 
-# Not on the menu -> closest match (script: "Offers the closest match").
+MENU, HOUSE, CATEGORY_WORDS, ROLES, THREE = _load()
+
+# Not on the menu -> closest match (script: "offers the closest match"). Categories (beer, vodka, ...) are not
+# here: they get the house pick instead.
 CLOSEST = {
-    "beer": "Ice Breaker", "lager": "Ice Breaker", "ale": "Ice Breaker", "whisky": "Ice Breaker",
-    "whiskey": "Ice Breaker", "vodka": "Ice Breaker", "rum": "Ice Breaker", "tequila": "Ice Breaker",
-    "shot": "Ice Breaker", "cider": "Golden Hour Spritz", "wine": "Victory Lap", "champagne": "Victory Lap",
-    "prosecco": "Victory Lap", "cocktail": "Golden Hour Spritz", "mojito": "Cool Down", "margarita": "Golden Hour Spritz",
-    "cola": "Cloud Nine", "coke": "Cloud Nine", "soda": "Cloud Nine", "juice": "Cloud Nine", "lemonade": "Plot Twist",
-    "coffee": "Espresso", "latte": "Espresso", "cappuccino": "Espresso", "tea": "Warm Hug", "milkshake": "Hot Chocolate",
+    "wine": "Hugo Spritz", "red wine": "Hugo Spritz", "white wine": "Hugo Spritz", "rose": "Hugo Spritz",
+    "champagne": "Aperol Spritz", "prosecco": "Aperol Spritz", "sekt": "Aperol Spritz", "cider": "Radler",
+    "gin": "Negroni", "gin and tonic": "Vodka Soda", "gin tonic": "Vodka Soda", "tequila": "Jaegermeister",
+    "margarita": "Mojito", "caipirinha": "Mojito", "daiquiri": "Mojito", "pina colada": "Sex on the Beach",
+    "long island": "Cuba Libre", "old fashioned": "Maker's Mark", "martini": "Negroni", "espresso martini": "Vodka Bull",
+    "red bull": "Cola", "energy drink": "Cola", "coffee": "Cola", "espresso": "Cola", "latte": "Cola",
+    "cappuccino": "Cola", "tea": "Water", "hot chocolate": "Virgin Hugo", "milkshake": "Virgin Sex on the Beach",
+    "juice": "Virgin Sex on the Beach", "orange juice": "Fanta", "lemonade": "Sprite", "ice tea": "Sprite",
 }
 
-# "What do you have?" -> three drinks that fit the mood
-THREE = {
-    H: ("Golden Hour Spritz", "Victory Lap", "Cloud Nine"),
-    N: ("Cloud Nine", "Ice Breaker", "Plot Twist"),
-    S: ("Plot Twist", "Arthur's Mystery Mix", "Cloud Nine"),
-    SAD: ("Warm Hug", "Hot Chocolate", "Cloud Nine"),
-    A: ("Cool Down", "Sparkling Water", "Espresso"),
-}
+
+def _word_in(phrase: str, text: str) -> bool:
+    return re.search(rf"(?<![a-z']){re.escape(phrase)}(?![a-z])", text) is not None
 
 
 def find(text: str) -> Optional[Drink]:
-    """Menu drink mentioned in the text (longest alias wins, so 'victory lap zero' beats 'victory lap')."""
-    t = text.lower()
+    """Menu drink mentioned in the text (whole words; longest alias wins, so 'virgin mojito' beats 'mojito')."""
+    t = (text or "").lower()
     best, best_len = None, 0
     for d in MENU.values():
         for a in (d.name.lower(),) + d.aliases:
-            if a in t and len(a) > best_len:
+            if len(a) > best_len and _word_in(a, t):
                 best, best_len = d, len(a)
     return best
 
 
+def category(text: str) -> Optional[str]:
+    """'I'd like a beer' -> 'beer' (a category, not one drink). Longest phrase wins."""
+    t = (text or "").lower()
+    best, best_len = None, 0
+    for cat, words in CATEGORY_WORDS.items():
+        for w in words:
+            if len(w) > best_len and _word_in(w, t):
+                best, best_len = cat, len(w)
+    return best
+
+
+def house_pick(cat: str) -> Optional[Drink]:
+    name = HOUSE.get(cat)
+    return MENU.get(name) if name else None
+
+
+def role(name: str) -> Drink:
+    v = ROLES[name]
+    return MENU[v[0] if isinstance(v, list) else v]
+
+
+def role_list(name: str) -> List[Drink]:
+    v = ROLES[name]
+    return [MENU[n] for n in (v if isinstance(v, list) else [v])]
+
+
 def closest_unknown(text: str) -> Optional[Tuple[str, Drink]]:
-    t = text.lower()
-    for word, name in CLOSEST.items():
-        if f" {word}" in f" {t}":
-            return word, MENU[name]
-    return None
+    t = (text or "").lower()
+    hits = [(w, n) for w, n in CLOSEST.items() if _word_in(w, t)]
+    if not hits:
+        return None
+    w, n = max(hits, key=lambda x: len(x[0]))
+    return w, MENU[n]
 
 
 def non_alcoholic(d: Drink) -> Drink:
-    """The alcohol-free counterpart (zero version, or something with a similar taste)."""
+    """The alcohol-free counterpart named in drinks.json (fallback: the calm role drink)."""
     if not d.alcohol:
         return d
-    if d.zero_version:
-        return MENU[d.zero_version]
-    return {"Golden Hour Spritz": MENU["Plot Twist"], "Ice Breaker": MENU["Cool Down"]}.get(d.name, MENU["Cloud Nine"])
+    alt = MENU.get(d.non_alc or "")
+    return alt if alt is not None and not alt.alcohol else role("calm")
 
 
 def recommend(mood: Optional[Mood], prefs: Dict[str, object], exclude: Iterable[str] = (),
               alcohol_ok: bool = True, adaptive: bool = True) -> Drink:
-    """Mood + profile (adaptive) or profile only (baseline). Score = taste/temperature/alcohol fit + mood fit."""
+    """Mood + profile (adaptive) or profile only (baseline).
+    Score = wanted tastes + category + temperature + alcohol wish + mood fit - tastes the guest said no to."""
     exclude = set(exclude)
     want_alcohol = prefs.get("alcohol")
+    tastes, avoid = list(prefs.get("taste", ()) or ()), set(prefs.get("avoid", ()) or ())
     best, best_score = None, -1e9
     for d in MENU.values():
-        if d.name in exclude or d.name == "Victory Lap Zero" and "Victory Lap" in exclude:
+        if d.name in exclude:
             continue
         if d.alcohol and (not alcohol_ok or want_alcohol is False):
             continue
         score = 0.0
-        for t in prefs.get("taste", ()):
+        for t in tastes:
             score += 2.0 if t in d.taste else 0.0
+        score -= 3.0 * len(avoid & set(d.taste))
+        if prefs.get("category") and d.category == prefs["category"]:
+            score += 2.5
         temp = prefs.get("temperature")
         if temp == "hot":
-            score += 2.0 if d.hot else -3.0
+            score += 1.0 if d.warming else 0.0
         elif temp == "cold":
-            score += 1.0 if d.cold else -3.0
-        if want_alcohol is True and d.alcohol:
-            score += 1.0
+            score += 0.5 if not d.warming else -1.0
+        if want_alcohol is True:
+            score += 1.0 if d.alcohol else -1.0
         if adaptive and mood is not None:
             score += 1.5 if mood in d.best_for else 0.0
-            if mood == Mood.SAD and d.hot:
-                score += 0.5
         else:
             score += 0.5 if Mood.NEUTRAL in d.best_for else 0.0
-        if d.name == "Victory Lap Zero" or d.name == "Arthur's Mystery Mix":
-            score -= 0.2        # only when it really fits
+        if d.category in ("softdrink",) and not tastes:
+            score -= 0.5              # plain soft drinks only when they really fit
+        if d.name in HOUSE.values():
+            score += 0.3              # Julian's house picks win ties
         if score > best_score:
             best, best_score = d, score
     return best
 
 
 def three_for(mood: Optional[Mood], alcohol_ok: bool = True) -> List[Drink]:
-    names = THREE[mood or N]
+    names = THREE.get((mood or Mood.NEUTRAL).value, THREE["neutral"])
     out = [MENU[n] if alcohol_ok else non_alcoholic(MENU[n]) for n in names]
     seen, uniq = set(), []
     for d in out:

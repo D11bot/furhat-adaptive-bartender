@@ -19,6 +19,9 @@ class Config:
     # Global handlers
     customer_left_s: float = 5.0             # no face for this long -> short goodbye, back to S0
     silence_s: float = 8.0                   # silence timeout per listening turn
+    think_silence_s: float = 10.0            # S3/S4: choosing a drink takes longer, so wait longer before nudging
+    end_speech_s: float = 1.6                # pause that ends an utterance (was 1.0: "I'd like ... a Mojito" got cut)
+    continue_s: float = 3.0                  # after an unfinished sentence, wait this long for the rest
     offscript_max_turns: int = 2             # steer back within two turns, then force the transition
     after_farewell_max_s: float = 30.0       # after the goodbye, wait at most this long for the customer to go
 

@@ -41,9 +41,9 @@ GREETING = {
     Mood.SAD: {
         "style": "calm",
         "A": ("Hey. Welcome in. Take a seat - there's no rush here.",
-              "Do you want to talk about it, or would you rather just have something warm?"),
+              "Do you want to talk about it, or would you rather just have something nice?"),
         "B": ("Evening. Make yourself comfortable. I'll keep it quiet unless you feel like talking.",
-              "Do you want to talk about it, or would you rather just have something warm?"),
+              "Do you want to talk about it, or would you rather just have something nice?"),
     },
     Mood.ANGRY: {
         "style": "short",
@@ -100,9 +100,9 @@ S2 = {
     "surprised_positive": "A good surprise? Then this calls for a drink with a twist.",
     "surprised_negative": "Ouch, the bad kind of surprise. Let's get you something calming.",
     "sad_talk": "That sounds really hard.",
-    "sad_drink": "Something warm it is.",
-    "sad_fine": "Glad to hear it. And if 'fine' needs a warm drink, I've got one.",
-    "sad_offer": "Let me make you something that helps a little - a Warm Hug? Ginger, honey and lemon.",
+    "sad_drink": "Something nice it is, then.",
+    "sad_fine": "Glad to hear it. And if 'fine' needs a drink, I've got one.",
+    "sad_offer": "Let me get you something that helps a little - a {drink}? {what}.",
     "conflict": "You're smiling, but that sounds rough. Brave face, or good riddance?",
     "conflict_brave": "Brave face it is. Let's at least get the drink right.",
     "conflict_riddance": "Good riddance, then! Let's celebrate the fresh start.",
@@ -114,13 +114,13 @@ ORDER_PROMPT = {
     "happy": "What can I pour you to celebrate?",
     "neutral": "What can I pour you? I'm happy to recommend something.",
     "surprise": "What can I pour you? Or shall I surprise you back?",
-    "sad": "What would feel good right now? Something warm, maybe?",
+    "sad": "What would feel good right now?",
     "angry": "What can I get you?",
 }
 CONFIRM = "One {drink}, coming right up."
 NOT_ON_MENU = "I'm out of that one, but the {drink} is a close cousin. Want that instead?"
 THREE_OPTIONS = "We've got the {a} - {an}, the {b} - {bn}, or the {c} - {cn}. Which one sounds good?"
-OPTIONS_FALLBACK = "Something sparkling, something warm or something refreshing?"
+OPTIONS_FALLBACK = "A beer, a cocktail, or something without alcohol?"
 PRESCRIBE = "Then I prescribe a {drink}. Bartender's orders."
 SUGGEST_CALM = "I'd suggest a {drink} - {note}."
 PREFERENCE_MATCH = "{pref} - {drink} was made for you."
@@ -130,27 +130,27 @@ WANT_ONE = "Want one?"
 ACCEPT_PLAYFUL = "Great choice. Well, my choice, but you agreed."
 ACCEPT_CALM = "Coming right up."
 DECLINE_ALT = "No problem. How about a {drink}?"
-DECLINE_TWICE = "Take your time - just tell me when you know."
+DECLINE_TWICE = "No problem - just tell me when you know."
 WHATS_IN = "{what}."
+HOUSE_PICK = "For a {category}, I'd go with the {drink} - {note}."
+NO_ALC_VERSION = "Without alcohol? Then the {drink} - {note}. Want that instead?"
+NO_ALC_SWITCH = "Then let's make it the {drink} - {note}, no alcohol."
+REPLACE = "Sorry it's not your thing. Let me fix that - how about the {drink}? {what}."
 TRUST_ME = "Trust me on this one. Want to try it?"
 DRIVING = "Driving? Then {drink} is your co-pilot - zero alcohol."
-ANGRY_COLD = "Something cold - a Cool Down? Cucumber and mint over ice."
+ANGRY_COLD = "Something cold - a {drink}? {what}."
 
 # ---------------------------------------------------------------- S5 Serving
-SERVE = {
-    "happy": "One {drink} - {note}. Cheers to you!",
-    "neutral": "Here you go, one {drink}. Honest feedback welcome - I'm still working on my people skills.",
-    "surprise": "One {drink}. {note_cap}.",
-    "sad": "Here's your {drink}. Take all the time you need.",
-    "angry": "Here you go. Cold and quick, as promised.",
-}
+SERVE = "Here you go, sir."          # Julian: S5 is hard-coded, no LLM
+SERVE_TIPS = ("Take your time drinking.", "Don't drown yourself in the {drink}.")
+SERVE_TIP_AGAIN = "Don't drink it too fast this time."     # only from the second drink on
 SMILE_AFTER_SAD = "There it is - I knew a smile was hiding in there."
 
 # ---------------------------------------------------------------- S6 Check-back and upsell
 CHECKBACK = {
     "happy": "That glass is looking lonely. Another round to keep the celebration going?",
     "neutral_smile": "If you liked that, I think you'd love the {drink}. Want to try it?",
-    "surprise": "Feeling adventurous? Arthur's Mystery Mix is calling your name.",
+    "surprise": "Feeling adventurous? The {drink} is calling your name.",
     "neutral": "How's the drink?",
     "sad": "How are you holding up? Can I bring you a glass of water?",
     "angry": "Anything else I can do for you?",
@@ -168,14 +168,33 @@ FAREWELL = {
     "happy_celebration": "Congratulations again! Come back soon and bring the good news with you.",
     "neutral": "Thanks for stopping by. Have a good evening!",
     "surprise": "Come back anytime - I promise more plot twists.",
-    "sad": "Take care of yourself, okay? There's always a warm drink waiting here.",
+    "sad": "Take care of yourself, okay? There's always a seat for you here.",
     "angry": "Thanks for coming in. I hope the rest of your day treats you better.",
     "improved": "You look a bit lighter than when you came in. That's the best tip I can get.",
 }
 
 # ---------------------------------------------------------------- Global handlers
-SILENCE_1 = "No rush. Take your time."
-SILENCE_2 = "If you can't decide, I can surprise you."
+# Silence: nothing at all was said. Per state, so the line fits the question (default for the rest).
+SILENCE_1 = {
+    "S2": "No pressure. Long day?",
+    "S3": "Still deciding? I can recommend something.",
+    "S4": "No rush. The {pending}, or something else?",
+    "S6": "Still with me?",
+    "default": "Still with me?",
+}
+SILENCE_2 = {
+    "S2": "Let's get you a drink, then.",
+    "S3": "If you can't decide, I can surprise you.",
+    "S4": "Tell you what - just say yes or no.",
+    "default": "I'll be right here.",
+}
+# The guest started a sentence and stopped ("I'd like a ..."), then 3 s of silence.
+STILL_THINKING = {
+    "S3": "Is that everything, or still deciding?",
+    "S4": "Was that a yes, or still thinking?",
+    "default": "Sorry, I missed the end - what was that?",
+}
+HESITATE = "No rush. The {drink}, or something else?"
 UNCLEAR_1 = "Sorry, the music is loud in here - could you say that again?"
 OFFTOPIC_GENERIC = "Good question - I'm a bartender with hidden depths, but not that deep."
 SENSITIVE = "I stay out of politics - the ice machine gives me enough drama."

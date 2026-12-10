@@ -101,17 +101,17 @@ def test_llm_offtopic_answer_is_used_then_back_to_the_step():
     llm = FakeLLM(understand=[
         {"intent": "small_talk", "speech_sentiment": "neutral"},
         {"intent": "off_topic", "speech_sentiment": "neutral", "offtopic_answer": "Canberra - I'm a bartender with hidden depths."},
-        {"intent": "order", "drink": "cloud nine", "speech_sentiment": "neutral"},
+        {"intent": "order", "drink": "mojito", "speech_sentiment": "neutral"},
         {"intent": "decline", "speech_sentiment": "neutral"}])
-    arthur, robot, log = run_visit(llm, ["Fine.", "What's the capital of Australia?", "Cloud Nine", "No."])
+    arthur, robot, log = run_visit(llm, ["Fine.", "What's the capital of Australia?", "Mojito", "No."])
     reply = next(t for t in robot.said if t.startswith("Canberra"))
     assert reply.endswith("I'm happy to recommend something.")
-    assert "One Cloud Nine, coming right up." in robot.said
+    assert "One Mojito, coming right up." in robot.said
 
 
 def test_llm_understand_failure_falls_back_to_rules_and_logs():
-    arthur, robot, log = run_visit(FakeLLM(), ["Fine.", "Cloud Nine please", "No."])
-    assert "One Cloud Nine, coming right up." in robot.said
+    arthur, robot, log = run_visit(FakeLLM(), ["Fine.", "Mojito please", "No."])
+    assert "One Mojito, coming right up." in robot.said
     assert any(str(e["value"]).startswith("nlu:") for e in log.kinds("fallback"))
 
 
@@ -126,11 +126,11 @@ def test_rephrase_valid_used_invalid_falls_back():
     def rephrase(req):
         if "Fine is a fine start" in req["seed"]:
             return {"reply": "Fine works for me. Let's make it better - what can I pour you?"}, "ok"
-        return {"reply": "Have an Ice Breaker instead!"}, "ok"       # adds a drink -> rejected
+        return {"reply": "Have a Negroni instead!"}, "ok"       # adds a drink -> rejected
     llm = FakeLLM(understand=[], rephrase=rephrase)
-    arthur, robot, log = run_visit(llm, ["Fine.", "Cloud Nine", "No."])
+    arthur, robot, log = run_visit(llm, ["Fine.", "Mojito", "No."])
     assert "Fine works for me. Let's make it better - what can I pour you?" in robot.said
-    assert not any("Ice Breaker instead" in t for t in robot.said)
+    assert not any("Negroni instead" in t for t in robot.said)
     assert any(e["value"] == "invalid_output" for e in log.kinds("fallback"))
 
 
@@ -139,6 +139,6 @@ def test_gemini_understand_and_rephrase_prompts_build():
     g = GeminiPhraser.__new__(GeminiPhraser)
     p, schema = g._prompt({"task": "understand", "state": "S3", "question": "What can I get you?", "pending": None,
                            "mood": "angry", "history": [{"role": "arthur", "text": "Hi."}], "utterance": "a beer"})
-    assert "Cloud Nine" in p and "a beer" in p and schema["required"] == ["intent", "speech_sentiment"]
+    assert "Mojito" in p and "a beer" in p and schema["required"] == ["intent", "speech_sentiment"]
     p, schema = g._prompt({"task": "rephrase", "state": "S5", "mood": "sad", "humour_allowed": False, "seed": "Here."})
     assert "Humour allowed: no" in p and schema["required"] == ["reply"]

@@ -42,7 +42,12 @@ class ScriptedRobot(ConsoleRobot):
         if isinstance(a, tuple):
             self.clock.now += a[0]
             a = a[1]
-        self.clock.now += 1.0                  # the customer talks for a moment
+        if a == "<murmur>":                    # someone talked, but no words came through
+            self.last_listen_had_voice = True
+            self.clock.now += 2.0
+            return ""
+        self.last_listen_had_voice = bool(a)
+        self.clock.now += 1.0 if a else timeout   # the customer talks for a moment / stays silent
         return a
 
 

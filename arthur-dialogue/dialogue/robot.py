@@ -57,7 +57,7 @@ class ConsoleRobot:
         v, self._voice = self._voice, False
         return v
 
-    def listen(self, timeout_s: float) -> str:
+    def listen(self, timeout_s: float, end_speech_s: Optional[float] = None) -> str:
         return (self._listen_fn(timeout_s) or "").strip()
 
 
@@ -78,6 +78,7 @@ class FurhatRobot:
         self.voice_status = self._set_voice(voice, language, gender, out)
         self.client.request_listen_config(languages=[language])
         self._voice = threading.Event()
+        self.last_listen_had_voice = False
         self._watching = False
         self.ssml = ssml   # only switch on for voices that support SSML (e.g. Polly / Azure)
 
@@ -150,8 +151,14 @@ class FurhatRobot:
             return True
         return False
 
-    def listen(self, timeout_s: float) -> str:
-        return self.client.request_listen_start(no_speech_timeout=timeout_s, end_speech_timeout=1.0) or ""
+    def listen(self, timeout_s: float, end_speech_s: Optional[float] = None) -> str:
+        """One utterance. last_listen_had_voice tells the dialogue whether someone was talking even if no words
+        came back, so Arthur does not say 'still with me?' into the middle of a sentence."""
+        self._voice.clear()
+        text = self.client.request_listen_start(no_speech_timeout=timeout_s,
+                                                end_speech_timeout=end_speech_s or 1.6) or ""
+        self.last_listen_had_voice = self._voice.is_set() or bool(text.strip())
+        return text
 
     def close(self):
         self.client.disconnect()

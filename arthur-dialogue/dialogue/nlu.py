@@ -10,9 +10,9 @@ from typing import Dict, Optional
 
 from . import menu
 
-INTENTS = ("order", "order_unknown", "ask_menu", "whats_in", "accept", "decline", "preference", "unsure",
-           "small_talk", "off_topic", "sensitive", "about_arthur", "unclear", "goodbye", "correct_mood",
-           "rude", "safety")
+INTENTS = ("order", "order_category", "order_unknown", "ask_menu", "whats_in", "accept", "decline", "preference",
+           "unsure", "thinking", "small_talk", "off_topic", "sensitive", "about_arthur", "unclear", "goodbye",
+           "correct_mood", "rude", "safety")
 
 
 @dataclass
@@ -28,6 +28,10 @@ class NLU:
     driving: bool = False
     stated_mood: Optional[str] = None       # for correct_mood: the mood the customer says they have
     answer: Optional[str] = None            # one-sentence answer to an off-topic question (LLM only)
+    category: Optional[str] = None          # order_category: beer | cocktail | vodka | liquor | ... (house pick)
+    wants_other: bool = False               # "can I have something else?"
+    complete: bool = True                   # False: the guest stopped mid-sentence ("I'd like a ...")
+    remember: list = field(default_factory=list)   # facts worth remembering for this visit (LLM)
     source: str = "rules"
 
 
@@ -51,6 +55,18 @@ ACCEPT = r"^(yes|yeah|yep|yup|sure|ok(ay)?|please|go on|sounds (good|great)|why 
          r"of course|let'?s do it|i'?ll (take|have) (it|that|one)|perfect|great|fine|alright|deal|go for it|lovely)\b"
 DECLINE = r"^(no|nope|nah|not really|no thanks|no thank you|i'?m good|maybe not|something else|not for me|" \
           r"i'?d rather not|pass)\b"
+WANT_OTHER = r"something else|another (one|drink)|different (one|drink)|other (one|drink)|something different|" \
+             r"replace it|swap it|change it"
+COMPLAINT = r"\btoo (sweet|strong|bitter|sour|weak|spicy|cold)\b|don'?t like (it|this)|not my (thing|taste)|" \
+            r"tastes (bad|weird|awful)|disgusting|gross"
+# Leading fillers the speech recogniser keeps ("uh yes I'd like ...")
+FILLER = r"^((uh+|um+|er+|erm|hmm+|mm+|oh|ah+|well|so|okay so|ok so|like|yeah so)[ ,.!]+)+"
+THINKING = r"^(uh+|um+|er+|erm|hmm+|mm+|let me think|let me see|give me a (sec|second|moment)|one (sec|second|moment)|" \
+           r"wait|hold on|good question|i'?m thinking|i don'?t know yet|thinking)[ ,.!?]*$"
+# A sentence that stops before the important part: "I'd like a", "can I get the", "maybe"
+INCOMPLETE_END = {"a", "an", "the", "some", "and", "or", "but", "with", "of", "to", "like", "um", "uh", "er", "erm",
+                  "hmm", "maybe", "your"}
+NEGATORS = {"not", "no", "nothing", "without", "less", "too", "isn't", "aren't", "don't", "never", "nor"}
 SENSITIVE = r"\b(politic\w*|election|president|prime minister|religio\w*|god|church|war|vote|abortion|immigra\w*)\b"
 ABOUT_ARTHUR = r"are you (real|a robot|human|alive|an? ai|conscious|sentient)|who (made|built) you|" \
                r"can you (see|taste|drink)|what are you\b|do you have (a body|feelings)"
@@ -94,14 +110,28 @@ def sentiment(t: str):
     return "neutral", len(words) <= 3
 
 
+TASTES = (("sweet", r"\bsweet"), ("fruity", r"\bfruit"), ("fresh", r"\bfresh|refreshing"), ("bitter", r"\bbitter"),
+          ("citrus", r"citrus|\blemon|\borange"), ("strong", r"\bstrong"), ("spicy", r"\bspic|\bginger"),
+          ("sparkling", r"sparkl|bubbl|fizz"), ("sour", r"\bsour"), ("smoky", r"\bsmok|\bpeat"))
+
+
+def _negated(t: str, start: int) -> bool:
+    """'not sweet', 'nothing too sweet', 'too sweet', 'without bubbles': a negator in the 3 words before."""
+    before = re.findall(r"[a-z']+", t[:start])[-3:]
+    return any(w in NEGATORS or w.endswith("n't") for w in before)
+
+
 def preferences(t: str) -> Dict[str, object]:
     p: Dict[str, object] = {}
-    taste = [k for k, pat in (("sweet", r"\bsweet"), ("fruity", r"fruit"), ("fresh", r"fresh|refreshing"),
-                              ("bitter", r"bitter"), ("citrus", r"citrus|lemon|orange"), ("strong", r"\bstrong"),
-                              ("spicy", r"spic|ginger"), ("sparkling", r"sparkl|bubbl|fizz"),
-                              ("sour", r"\bsour")) if _has(pat, t)]
+    taste, avoid = [], []
+    for k, pat in TASTES:
+        for m in re.finditer(pat, t):
+            (avoid if _negated(t, m.start()) else taste).append(k)
+    taste = [k for k in dict.fromkeys(taste) if k not in avoid]
     if taste:
         p["taste"] = taste
+    if avoid:
+        p["avoid"] = list(dict.fromkeys(avoid))
     if _has(r"no alcohol|non[- ]?alcoholic|alcohol[- ]free|without alcohol|virgin|\bsober\b|zero|mocktail", t):
         p["alcohol"] = False
     elif _has(r"\b(alcohol|boozy|something strong|with a kick)\b", t):
@@ -120,6 +150,15 @@ class RuleNLU:
         if not t:
             r.intent = "unclear"
             return r
+        if _has(THINKING, t):                       # "hmm", "let me think": not an answer yet
+            r.intent, r.complete, r.short = "thinking", False, True
+            return r
+        t = re.sub(FILLER, "", t).strip() or t      # "uh yes I'd like ..." -> "yes I'd like ..."
+        words = re.findall(r"[a-z']+", t)
+        if words and (words[-1] in INCOMPLETE_END and len(words) <= 6 and words[-2:] != ["you", "like"] or
+                      _has(r"^(i'?d like|i want|i'?ll have|i'?ll take|can i (get|have)|could i (get|have)|give me|"
+                           r"let me (get|have)|maybe)( a| an| the| some)?[ .,]*$", t)):
+            r.complete = False
         if len(re.sub(r"[^a-z]", "", t)) < 2:
             r.intent = "unclear"
             return r
@@ -136,6 +175,10 @@ class RuleNLU:
             r.occasion = "after_work"
 
         d = menu.find(t)
+        cat = menu.category(t) if not d else None
+        r.wants_other = _has(WANT_OTHER, t)
+        if _has(COMPLAINT, t):
+            r.sentiment = "negative"
         if _has(SAFETY, t):
             r.intent = "safety"
         elif _has(RUDE, t):
@@ -148,6 +191,9 @@ class RuleNLU:
             r.stated_mood = next((m for w, m in MOOD_WORDS.items() if re.search(rf"\b{w}\b", rest)), "neutral")
         elif d:
             r.intent, r.drink = "order", d.name
+        elif cat and not _has(WHATS_IN, t) and not _has(ASK_MENU, t):
+            r.intent, r.category = "order_category", cat
+            r.preferences["category"] = cat
         elif _has(WHATS_IN, t):
             r.intent = "whats_in"
         elif _has(ASK_MENU, t):
@@ -158,7 +204,7 @@ class RuleNLU:
             r.intent, r.unknown_drink = "order_unknown", menu.closest_unknown(t)[0]
         elif _has(ACCEPT, t) and not r.preferences.get("taste"):
             r.intent = "accept"
-        elif _has(DECLINE, t):
+        elif _has(DECLINE, t) or r.wants_other:
             r.intent = "decline"
         elif r.preferences or r.driving:
             r.intent = "preference"

@@ -22,13 +22,15 @@ goes into his `SessionTrajectory`, and every dialogue event is written there too
 | Golden rules | max. two alcoholic suggestion turns, always a non-alcoholic option, driving → only non-alcoholic |
 | LLM | Gemini words S1 and (optionally) every line; offline rule-based understanding as fallback |
 
+Drinks, house picks (beer → Franziskaner Weissbier, liquor → Hennessy, cocktail → Mojito, vodka → Moscow Mule) and mood roles live in `data/drinks.json` – edit that file, not the code.
+
 Not yet: name handling, "neutral face looks surprised" reaction, joke slots outside S5.
 
 ## Run
 
 ```bash
 pip install -r requirements.txt -r ../arthur-expression/live/requirements.txt
-python -m pytest -q                                    # 78 tests, no camera / robot / key needed
+python -m pytest -q                                    # 106 tests, no camera / robot / key needed
 python run_arthur.py --simulate                        # console, face from the keyboard
 python run_arthur.py --simulate --camera 0             # console + Dan's webcam tracker
 python run_arthur.py --furhat 127.0.0.1 --camera 0     # virtual Furhat (Realtime API on) + webcam window + always-on-top subtitle window (--no-preview / --no-subtitles); --ssml for mood speech rate
