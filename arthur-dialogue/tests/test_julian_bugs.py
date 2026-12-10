@@ -55,8 +55,9 @@ def test_bug4_negation_fruity_but_not_sweet():
 
 def test_bug5_mood_correction_switches_the_s2_branch():
     arthur, _, log, said = visit([(0, "sad")], ["I'm not sad, just tired.", "Good, thanks!", "Mojito", "No."])
-    assert log.kinds("mood_correction")[0]["value"] == "sad->neutral"
-    assert lines.S2["sad_talk"] not in said and "comfort" not in [e["value"] for e in log.kinds("strategy")]
+    assert log.kinds("mood_correction")[0]["value"] == "unsure->neutral"      # said in S1: mood not fixed yet
+    assert arthur.visit.mood_corrected and "S1->S2" in [e["value"] for e in log.kinds("state")]   # no sad skip
+    assert lines.S1_LOW["sad_talk"] not in said and "skip_s2:sad" not in [e["value"] for e in log.kinds("strategy")]
     assert menu.role("comfort").name not in offered(log)
 
 
@@ -99,18 +100,18 @@ def test_unfinished_sentence_waits_for_the_rest():
 
 
 def test_unfinished_sentence_then_silence_asks_if_that_was_all():
-    _, _, log, said = visit([(0, "neutral")], ["Fine.", "I'd like a", "", "A Mojito.", "No."])
+    _, _, log, said = visit([(0, "neutral")], ["Fine.", "Haha.", "I'd like a", "", "A Mojito.", "No."])
     assert lines.STILL_THINKING["S3"] in said and served(log)[0] == "Mojito"
 
 
 def test_no_still_with_me_while_someone_is_talking():
-    _, _, log, said = visit([(0, "neutral")], ["Fine.", "<murmur>", "Mojito", "No."])
+    _, _, log, said = visit([(0, "neutral")], ["Fine.", "Haha.", "<murmur>", "Mojito", "No."])
     assert log.kinds("murmur") and not [e for e in log.kinds("silence") if e.get("state") == "S3"]
     assert lines.SILENCE_1["S3"] not in said
 
 
 def test_order_silence_waits_longer_and_fits_the_question():
-    arthur, _, log, said = visit([(0, "neutral")], ["Fine.", "", "Mojito", "No."])
+    arthur, _, log, said = visit([(0, "neutral")], ["Fine.", "Haha.", "", "Mojito", "No."])
     assert lines.SILENCE_1["S3"] in said and "No rush. Take your time." not in said
     assert arthur.cfg.think_silence_s > arthur.cfg.silence_s and arthur.cfg.end_speech_s > 1.0
 

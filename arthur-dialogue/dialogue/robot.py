@@ -2,6 +2,8 @@
 
 Both offer the same small interface, so the state machine never knows which one runs.
 """
+import asyncio
+import base64
 import threading
 import time
 from typing import Callable, Optional
@@ -25,6 +27,8 @@ class ConsoleRobot:
         self.said = []        # for tests
         self.rates = []
         self.gestures = []    # for tests
+        self.sounds = []      # for tests: whistled tunes
+        self.looks = []       # for tests: where Arthur looked while waiting
 
     def say(self, text: str, rate: float = 1.0) -> None:
         self.said.append(text)
@@ -42,6 +46,19 @@ class ConsoleRobot:
             self._pending_gestures.append(g.name)
 
     def attend_user(self) -> None:
+        pass
+
+    def look_at(self, x: float, y: float, z: float, name: str = "") -> None:
+        self.looks.append(name or (x, y, z))
+        if self.verbose:
+            self.out(f"  *looks {name or (x, y, z)}*")
+
+    def play_sound(self, pcm: bytes, rate: int, name: str = "") -> bool:
+        self.sounds.append(name)
+        self.out(f"  ~ Arthur whistles a little tune ({name}) ~")
+        return True
+
+    def stop_sound(self) -> None:
         pass
 
     def start_voice_watch(self) -> None:
@@ -81,14 +98,20 @@ class FurhatRobot:
         self.last_listen_had_voice = False
         self._watching = False
         self.ssml = ssml   # only switch on for voices that support SSML (e.g. Polly / Azure)
+        self._sound_warned = False
+        self._pucker_reset = None
 
         async def on_hear_start(_ev):
             self._voice.set()
 
         async def on_listen_end(_ev):
-            # keep the microphone open while waiting in S0
+            # Keep the microphone open while waiting in S0. This handler runs ON the client's event loop, so it
+            # awaits the request directly: _run_coroutine (future.result()) here would block that loop, and every
+            # later say / gesture would hang - Arthur froze in S0 after the first listen ended (30 s of silence).
             if self._watching:
-                self._listen_async(no_speech_timeout=30.0)
+                await asyncio.sleep(0.5)       # no tight loop if Furhat ends the listen at once (robot speaking)
+                if self._watching:
+                    await self.client.async_client.request_listen_start(**self._WATCH)
 
         self.client.async_client.add_handler(Events.response_hear_start, on_hear_start)
         self.client.async_client.add_handler(Events.response_listen_end, on_listen_end)
@@ -119,11 +142,13 @@ class FurhatRobot:
             "or pick an English voice in the Furhat settings.]")
         return None
 
-    def _listen_async(self, no_speech_timeout: float):
-        ac = self.client.async_client
-        self.client._run_coroutine(ac.request_listen_start(
-            partial=False, concat=True, stop_no_speech=True, stop_robot_start=True,
-            stop_user_end=True, no_speech_timeout=no_speech_timeout, end_speech_timeout=1.0))
+    # S0 microphone watch: only "did someone speak?" (response.hear.start), restarted whenever a listen ends
+    _WATCH = dict(partial=False, concat=True, stop_no_speech=True, stop_robot_start=True, stop_user_end=True,
+                  no_speech_timeout=30.0, end_speech_timeout=1.0)
+
+    def _listen_async(self):
+        """Start the watch from the dialogue thread (never from an event handler, see on_listen_end)."""
+        self.client._run_coroutine(self.client.async_client.request_listen_start(**self._WATCH))
 
     def say(self, text: str, rate: float = 1.0) -> None:
         if self.ssml and abs(rate - 1.0) > 1e-6:
@@ -136,10 +161,61 @@ class FurhatRobot:
     def attend_user(self) -> None:
         self.client.request_attend_user("closest")
 
+    def look_at(self, x: float, y: float, z: float, name: str = "") -> None:
+        """Look at a spot in the room (meters, relative to the robot): Arthur looks around while he waits."""
+        try:
+            self.client.request_attend_location(x, y, z)
+        except Exception:
+            pass                       # only decoration, never stops the dialogue
+
+    # Mouth shape while whistling (ARKit face parameters; if the robot does not know them, nothing happens).
+    PUCKER = {"MOUTH_PUCKER": 0.7, "MOUTH_FUNNEL": 0.25}
+
+    def play_sound(self, pcm: bytes, rate: int, name: str = "") -> bool:
+        """Stream a sound (16-bit mono PCM) to Furhat's speaker: request.speak.audio.start / data / end.
+        Returns at once (Furhat buffers and plays it); False if the robot refused the stream."""
+        ac = self.client.async_client
+        chunk = rate                   # 0.5 s per message (2 bytes per sample)
+        secs = len(pcm) / 2 / rate
+
+        async def stream():
+            try:
+                await ac.request_face_params(self.PUCKER)
+            except Exception:
+                pass
+            await ac.request_speak_audio_start(sample_rate=rate, lipsync=False)
+            for i in range(0, len(pcm), chunk):
+                await ac.request_speak_audio_data(base64.b64encode(pcm[i:i + chunk]).decode("ascii"))
+            await ac.request_speak_audio_end()
+
+        async def relax():
+            await asyncio.sleep(secs + 0.2)
+            await ac.request_face_params({k: 0.0 for k in self.PUCKER})
+
+        try:
+            self.client._run_coroutine(stream())
+            self._pucker_reset = asyncio.run_coroutine_threadsafe(relax(), self.client._loop)
+            return True
+        except Exception as e:
+            if not self._sound_warned:
+                self._sound_warned = True
+                print(f"  [Furhat cannot play the whistle ({e}); Arthur waits without it]")
+            return False
+
+    def stop_sound(self) -> None:
+        """A guest arrived: stop the tune and relax the mouth."""
+        try:
+            if self._pucker_reset is not None:
+                self._pucker_reset.cancel()
+            self.client.request_speak_stop()
+            self.client._run_coroutine(self.client.async_client.request_face_params({k: 0.0 for k in self.PUCKER}))
+        except Exception:
+            pass
+
     def start_voice_watch(self) -> None:
         self._voice.clear()
         self._watching = True
-        self._listen_async(no_speech_timeout=30.0)
+        self._listen_async()
 
     def stop_voice_watch(self) -> None:
         self._watching = False

@@ -32,6 +32,7 @@ class NLU:
     wants_other: bool = False               # "can I have something else?"
     complete: bool = True                   # False: the guest stopped mid-sentence ("I'd like a ...")
     remember: list = field(default_factory=list)   # facts worth remembering for this visit (LLM)
+    asked_back: bool = False                # S1: "Good, and you?" (Arthur answers it in one line)
     source: str = "rules"
 
 
@@ -95,6 +96,24 @@ CELEBRATION = r"passed|promot|won\b|win\b|birthday|celebrat|job offer|offer|enga
 AFTER_WORK = r"\bwork\b|office|shift|long day|after work|meeting"
 MOOD_WORDS = {"tired": "neutral", "fine": "neutral", "ok": "neutral", "okay": "neutral", "happy": "happy",
               "good": "happy", "great": "happy", "sad": "sad", "angry": "angry", "surprised": "surprise"}
+
+
+# S1: the guest asks back after answering "How are you?"
+ASKED_BACK = r"\b(and you|how about you|what about you|and yourself|how are you|how'?s your (day|evening|night)|" \
+             r"you\?)"
+# S2: a reaction to a joke. "not funny" is not a laugh.
+LAUGH = re.compile(r"\b(?:ha){2,}h?\b|\b(?:he){2,}\b|\bhah\b|\blol\b|\blmao\b|\brofl\b|(?<!not )(?<!n't )\bfunny\b|"
+                   r"\bgood one\b|\bnice one\b|\bhilarious\b|\blove it\b")
+_LAUGH_FILL = {"that's", "thats", "that", "was", "is", "a", "so", "oh", "okay", "ok", "very", "really", "pretty",
+               "one", "good", "nice", "yeah", "yes", "wow", "ah", "ha", "he", "man", "you", "are", "too"}
+
+
+def laugh_only(text: str) -> bool:
+    """ "Haha", "Ha, good one!" - a laugh and nothing else to act on (not "Haha. A Mojito, please.")."""
+    t = (text or "").lower()
+    if not LAUGH.search(t):
+        return False
+    return all(w in _LAUGH_FILL for w in re.findall(r"[a-z']+", LAUGH.sub(" ", t)))
 
 
 NEG_PHRASES = r"long (day|week|shift|night)|busy (day|week)|(hard|tough|crazy|hectic|rough) (day|week)|been better|" \
@@ -232,4 +251,8 @@ class RuleNLU:
             r.intent = "off_topic"
         else:
             r.intent = "small_talk"
+        if state == "S1" and _has(ASKED_BACK, t):
+            r.asked_back = True                     # "Good, and you?" answers the question, it is not off-topic
+            if r.intent in ("off_topic", "about_arthur", "unclear"):
+                r.intent = "small_talk"
         return r

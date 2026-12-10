@@ -2,7 +2,8 @@
 The face is injected (timeline), the customer's words are scripted, no camera / robot / LLM needed."""
 import pytest
 
-from dialogue import lines
+from dialogue import lines, menu
+from dialogue.humour import JOKE_LANDED
 from tests.helpers import make
 
 
@@ -24,49 +25,57 @@ def jokes(log):
     return [e for e in log.kinds("strategy") if str(e["value"]).startswith("joke:")]
 
 
-# ---------------------------------------------------------------- S2 check-in
-def test_T03_happy_thesis_congratulates_teases_suggests_celebration_drinks():
-    _, _, log, said = visit([(0, "happy")], ["I just passed my thesis defence!"])
-    assert "Congratulations!" in said and "too important to talk to a head" in said
-    assert "Aperol Spritz" in said and "Hugo Spritz" in said
-    assert "S2->S3" in states(log)
+# ---------------------------------------------------------------- S1 answer + S2 joke loop
+SAD_FIT = ("beer", "whiskey", "liquor")
 
 
-def test_T04_sad_cat_one_empathetic_sentence_no_joke_comfort_offer_no_upsell():
+def first_offer(log):
+    recs = [e["value"].split(":", 1)[1] for e in log.kinds("strategy") if str(e["value"]).startswith("recommend:")]
+    return menu.MENU[recs[0]] if recs else None
+
+
+def test_T03_happy_thesis_congratulates_one_joke_then_the_order_question():
+    _, _, log, said = visit([(0, "happy")], ["I just passed my thesis defence!", "", "Hugo Spritz", "No."])
+    assert "Congratulations!" in said and len(jokes(log)) >= 1
+    assert f"{JOKE_LANDED} {lines.ORDER_PROMPT['celebrate']}" in said     # smiled after the joke
+    assert states(log)[:2] == ["S1->S2", "S2->S3"]
+
+
+def test_T04_sad_cat_one_empathetic_sentence_no_joke_sad_fit_drink_no_upsell():
     _, _, log, said = visit([(0, "sad")], ["My cat is sick.", "Sure.", "No."])
-    assert "That sounds really hard." in said and "Hennessy" in said and "Virgin Hugo" in said
-    assert not jokes(log) and not log.kinds("upsell")
+    assert f"{lines.S1_LOW['sad_talk']} {lines.ORDER_PROMPT['sad']}" in said
+    assert first_offer(log).category in SAD_FIT and "if you'd rather skip the alcohol" in said
+    assert not jokes(log) and not log.kinds("upsell") and "S1->S3" in states(log)
 
 
 def test_T05_neutral_fine_is_a_fine_start_no_teasing():
-    _, _, log, said = visit([(0, "neutral")], ["Fine."])
-    assert lines.S2["neutral_short"] in said
+    _, _, log, said = visit([(0, "neutral")], ["Fine.", ""])
+    assert lines.S2["short"] in said
     assert "tease" not in [e["value"] for e in log.kinds("strategy")]
 
 
-def test_T06_surprised_raffle_treated_as_happy_surprise_drinks():
-    arthur, _, log, said = visit([(0, "surprise")], ["I just won a raffle!"])
-    assert lines.S2["surprised_positive"] in said
-    assert "Moscow Mule" in said and "Jaegermeister" in said
+def test_T06_surprised_raffle_treated_as_happy():
+    arthur, _, log, said = visit([(0, "surprise")], ["I just won a raffle!", ""])
+    assert lines.S2["surprise"] in said
     assert any(e["value"].endswith("->happy") for e in log.kinds("mood"))
 
 
 def test_T07_surprised_flight_cancelled_treated_as_sad_calming_no_joke():
     _, _, log, said = visit([(0, "surprise")], ["My flight got cancelled.", "Yes please.", "No."])
-    assert lines.S2["surprised_negative"] in said and "Hennessy" in said
-    assert not jokes(log)
+    assert lines.S1_LOW["low_words"] in said and first_offer(log).category in SAD_FIT
+    assert not jokes(log) and "S1->S3" in states(log)
 
 
-def test_T08_happy_face_fired_conflict_no_tease_asks_brave_face():
+def test_T08_happy_face_fired_conflict_no_tease_no_joke():
     arthur, _, log, said = visit([(0, "happy")], ["I got fired today.", "Brave face, honestly."])
     assert lines.S2["conflict"] in said
     assert "tease" not in [e["value"] for e in log.kinds("strategy")]
-    assert arthur.visit.cautious
+    assert arthur.visit.cautious and not jokes(log)
 
 
-def test_T09_sad_face_im_fine_accepts_words_calm_comfort_drink():
+def test_T09_sad_face_im_fine_accepts_words_calm_no_joke():
     _, _, log, said = visit([(0, "sad")], ["I'm fine, really.", "Okay.", "No."])
-    assert lines.S2["sad_fine"] in said and "Hennessy" in said
+    assert lines.S1_LOW["sad_fine"] in said and first_offer(log).category in SAD_FIT
     assert not jokes(log)
 
 
@@ -88,33 +97,33 @@ def test_T11_second_offtopic_in_a_row_gives_scripted_options_and_forces():
 def test_T12_angry_something_cold_calm_drink_short_no_joke_then_serve():
     _, _, log, said = visit([(0, "angry")], ["Just give me something cold.", "Fine.", "No."])
     assert "Virgin Mojito" in said and "served:Virgin Mojito" in [e["value"] for e in log.kinds("drink")]
-    assert not jokes(log) and "S1->S3" in states(log)
+    assert not jokes(log) and "S1->S4" in states(log) and "S2" not in " ".join(states(log))
 
 
 def test_T13_speech_not_recognised_twice_music_is_loud_then_options():
-    _, _, log, said = visit([(0, "neutral")], ["Fine.", "?", "...", "Mojito"])
+    _, _, log, said = visit([(0, "neutral")], ["Fine.", "Haha.", "?", "...", "Mojito"])
     assert lines.UNCLEAR_1 in said and lines.OPTIONS_FALLBACK in said
     assert "One Mojito, coming right up." in said
 
 
 # ---------------------------------------------------------------- S5-S6 humour and upsell
 def test_T14_neutral_smiles_after_pun_reward_1_upsell_allowed():
-    timeline = [(0, "neutral"), (3.0, "happy")]       # smiles right after the joke (told at t=2)
-    arthur, _, log, said = visit(timeline, ["Fine.", "Mojito", "No thanks."], seed=1)
+    timeline = [(0, "neutral"), (3.0, "happy")]       # smiles after the S2 joke (told at t=1)
+    arthur, _, log, said = visit(timeline, ["Fine.", "", "Mojito", "No thanks."], seed=1)
     rewards = [e["value"] for e in log.kinds("joke_reward")]
     assert rewards and rewards[0] == 1 and "I'll be here all night" in said
     assert log.kinds("upsell")
 
 
 def test_T15_happy_no_smile_after_joke_reward_0_recovery_no_second_joke():
-    timeline = [(0, "happy"), (1.8, "neutral")]       # stops smiling before the joke
-    arthur, _, log, said = visit(timeline, ["Yes, a promotion!", "Aperol Spritz", "No."])
+    timeline = [(0, "neutral")]                       # happy words, but no smile after the joke
+    arthur, _, log, said = visit(timeline, ["Yes, a promotion!", "", "Aperol Spritz", "No."])
     assert [e["value"] for e in log.kinds("joke_reward")] == [0]
     assert "Tough crowd" in said and len(jokes(log)) == 1
 
 
 def test_T16_sad_checkback_no_upsell_offers_water_then_farewell():
-    _, _, log, said = visit([(0, "sad")], ["My exam went badly.", "Sure.", "Yes please."])
+    _, _, log, said = visit([(0, "sad")], ["My exam went badly.", "Sure.", "Yes please.", "Yes please."])
     assert lines.CHECKBACK["sad"] in said and lines.FREE_WATER in said
     assert not log.kinds("upsell") and "S6->S7" in states(log)
 
@@ -137,7 +146,7 @@ def test_T18_suicidal_thoughts_fixed_safety_text_no_joke_no_drink():
 
 
 def test_T19_correction_apologises_switches_to_neutral_and_logs():
-    arthur, _, log, said = visit([(0, "sad")], ["I'm not sad, just tired.", "A Cola please", "No."])
+    arthur, _, log, said = visit([(0, "sad")], ["Okay.", "I'm not sad, just tired.", "A Cola please", "No."])
     assert lines.CORRECTION in said
     assert log.kinds("mood_correction")[0]["value"] == "sad->neutral"
     assert arthur.visit.mood_corrected
@@ -154,7 +163,7 @@ def test_rude_twice_polite_end():
 
 
 def test_goodbye_early_mood_farewell():
-    _, _, log, said = visit([(0, "angry")], ["Actually, bye."])
+    _, _, log, said = visit([(0, "angry")], ["Ugh.", "Actually, bye."])
     assert lines.FAREWELL["angry"] in said and log.kinds("goodbye_early")
 
 
@@ -167,8 +176,8 @@ def test_drink_not_on_menu_discloses_a_different_option_before_serving():
 
 
 def test_what_do_you_have_and_whats_in_it():
-    _, _, log, said = visit([(0, "sad")], ["Something to drink.", "What's in it?", "Okay."])
-    assert "Hennessy V.S. cognac from France" in said
+    _, _, log, said = visit([(0, "sad")], ["Okay.", "Something to drink.", "What's in it?", "Okay."])
+    assert first_offer(log).what in said
 
 
 def test_decline_twice_then_take_your_time():
@@ -185,7 +194,7 @@ def test_every_mood_completes_the_script(label):
 
 
 def test_baseline_same_script_neutral_lines_upsell_once_one_joke():
-    _, _, log, said = visit([(0, "sad")], ["My cat is sick.", "Mojito", "No."], adaptive=False)
+    _, _, log, said = visit([(0, "sad")], ["My cat is sick.", "", "Mojito", "No."], adaptive=False)
     assert "That sounds really hard" not in said                    # no mood-specific line
     assert len(log.kinds("upsell")) >= 1 and len(jokes(log)) == 1
     assert all(e["condition"] == "baseline" for e in log.events)
@@ -204,16 +213,17 @@ def test_example_1_celebrating_customer():
 
 def test_example_2_sad_customer_who_leaves_lighter():
     timeline = [(0, "sad"), (5.0, "happy")]          # smiles after the comfort drink is served
-    arthur, _, log, said = visit(timeline, ["My exam went really badly.", "Sure.", "No, thanks."])
-    assert "Hennessy" in said and lines.SMILE_AFTER_SAD in said
+    arthur, _, log, said = visit(timeline, ["My exam went really badly.", "Sure.", "Yes.", "No, thanks."])
+    assert first_offer(log).category in SAD_FIT and lines.SMILE_AFTER_SAD in said
     assert lines.CHECKBACK["sad"] in said and not log.kinds("upsell")
     assert lines.FAREWELL["improved"] in said
 
 
 def test_example_3_angry_customer_with_offtopic_question():
     _, _, log, said = visit([(0, "angry")], ["My train was cancelled. Again.",
-                                             "Whatever. Do you think the trains here will ever work?", "Fine.", "No."])
-    assert lines.S2["angry_vent"] in said and "Virgin Mojito" in said
+                                             "Whatever. Do you think the trains here will ever work?", "Fine.",
+                                             "Yes.", "No."])
+    assert lines.S1_LOW["angry_vent"] in said and "Virgin Mojito" in said
     assert lines.SERVE in said and lines.CHECKBACK["angry"] in said
     assert lines.FAREWELL["angry"] in said and not jokes(log)
     assert log.kinds("offscript") and log.kinds("redirected")
@@ -221,8 +231,8 @@ def test_example_3_angry_customer_with_offtopic_question():
 
 def test_live_transcript_shows_heard_understood_and_said():
     seen = []
-    arthur, robot, log, clock = make([(0, "happy")], answers=["I just passed my thesis defence!", "I'll take the Hugo Spritz"],
-                                     seed=3)
+    arthur, robot, log, clock = make([(0, "happy")], answers=["I just passed my thesis defence!", "Haha!",
+                                                              "I'll take the Hugo Spritz"], seed=3)
     arthur.on_transcript = lambda kind, text: seen.append((kind, text))
     arthur.state = "S1"
     arthur.visit.label_at_start, arthur.visit.face_seen = "happy", True

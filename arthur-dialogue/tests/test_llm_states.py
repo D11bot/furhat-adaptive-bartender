@@ -49,8 +49,6 @@ def u(intent, **kw):
 # ------------------------------------------------------------------ instruction files
 def test_every_prompt_builds_without_unfilled_placeholders():
     reqs = [
-        {"task": "greeting", "mood": "happy", "style": "joke", "humour_allowed": True,
-         "seed_welcome": "Hi.", "seed_question": "Drink?"},
         {"task": "understand", "state": "S3", "question": "What can I pour you?", "pending": None, "mood": "neutral",
          "memory": ["is celebrating"], "history": [{"role": "arthur", "text": "Hi."}], "utterance": "a beer"},
         {"task": "joke", "style": "puns", "mood": "happy", "drink": "Mojito", "memory": [], "used": []},
@@ -162,10 +160,12 @@ def test_whats_in_a_named_drink_explains_it_instead_of_ordering():
 def test_llm_joke_in_the_bandits_style_when_switched_on():
     llm = RecordingLLM(joke=lambda r: ({"joke": "I'd raise a glass to you, but I'm a bit short on arms."}, "ok"))
     arthur, robot, log = run_visit(llm, ["Fine.", "Mojito", "No."], label="happy", llm_jokes=True)
-    assert llm.jokes, "the happy visit has a joke slot after serving"
+    assert len(llm.jokes) == 1, "one joke per visit: the S2 joke loop"
     assert "I'd raise a glass to you, but I'm a bit short on arms." in robot.said
-    assert llm.jokes[0]["style"] in ("puns", "self_irony", "teasing", "absurd")
-    assert llm.jokes[0]["drink"] == "Mojito"
+    assert llm.jokes[0]["style"] in ("puns", "self_irony", "teasing", "absurd") and llm.jokes[0]["drink"] is None
+    llm = RecordingLLM(joke=lambda r: ({"joke": "I'd raise a glass to you, but I'm a bit short on arms."}, "ok"))
+    arthur, robot, log = run_visit(llm, ["Great! A Mojito, please.", "No."], label="happy", llm_jokes=True)
+    assert [j["drink"] for j in llm.jokes] == ["Mojito"], "ordered in S1 (no S2 joke): the joke comes after serving"
 
 
 def test_llm_joke_naming_another_drink_falls_back_to_the_fixed_list():

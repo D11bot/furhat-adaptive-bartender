@@ -42,8 +42,8 @@ def test_s3_pours_a_menu_drink_without_any_llm_call():
 
 def test_s3_turn_taking_and_offtopic_lines_are_fixed():
     llm = TalkLLM(rephrase=lambda r: ({"reply": "LLM words this"}, "ok"))
-    arthur, robot, log = run_visit(llm, ["Fine.", "What's the capital of Australia?", "I'd like a", "", "A Mojito",
-                                         "No."])
+    arthur, robot, log = run_visit(llm, ["Fine.", "Haha.", "What's the capital of Australia?", "I'd like a", "",
+                                         "A Mojito", "No."])
     assert any(t.startswith(lines.OFFTOPIC_GENERIC) for t in robot.said)
     assert lines.STILL_THINKING["S3"] in robot.said
     assert not [r for r in llm.rephrased if r["state"] == "S3"]
@@ -148,7 +148,7 @@ def test_llm_timeout_uses_the_scripted_recommendation():
 
 def test_no_alcohol_flag_from_the_llm_is_a_hard_limit():
     llm = TalkLLM(talk=[dict(rec("Mojito", "I can recommend the Mojito. Want one?"), no_alcohol=True)])
-    arthur, robot, log = run_visit(llm, ["Fine.", "Something nice, I'm on antibiotics", "Yes", "No."])
+    arthur, robot, log = run_visit(llm, ["Fine.", "Haha.", "Something nice, I'm on antibiotics", "Yes", "No."])
     served = drinks(log, "served:")
     assert served and not menu.MENU[served[0]].alcohol
 
@@ -178,20 +178,21 @@ def test_baseline_gets_no_mood_hints():
     assert not any("mood]" in x for x in req["drinks"])
 
 
-def test_sad_check_in_lets_the_llm_pick_the_comfort_drink():
-    llm = TalkLLM(talk=[rec("Franziskaner Weissbier", "I can recommend the Franziskaner Weissbier - easy after a "
-                                                      "day like that. Want one?"),
+def test_sad_guest_who_orders_in_the_answer_gets_kind_words_in_the_first_s4_line():
+    llm = TalkLLM(talk=[rec("Franziskaner Weissbier", "A long day, then. I can recommend the Franziskaner Weissbier. "
+                                                      "Want one?"),
                         {"action": "serve", "drink": "Franziskaner Weissbier", "say": "Coming right up."}])
-    arthur, robot, log = run_visit(llm, ["I had a long day at work.", "Yes", "No."], label="sad")
-    assert "helps a little" in llm.asked[0]["situation"]
-    assert lines.S2["sad_talk"] in llm.asked[0]["situation"]       # the kind words go into the same line
-    assert lines.S2["sad_talk"] not in robot.said
-    assert drinks(log, "served:") == ["Franziskaner Weissbier"]
+    arthur, robot, log = run_visit(llm, ["I had a long day at work. Surprise me.", "Yes", "No."], label="sad")
+    assert lines.S1_LOW["sad_talk"] in llm.asked[0]["situation"]       # the kind words go into the same line
+    assert lines.S1_LOW["sad_talk"] not in robot.said
+    assert llm.asked[0]["mood"] == "sad" and drinks(log, "served:") == ["Franziskaner Weissbier"]
 
 
-def test_sad_check_in_without_an_llm_answer_keeps_the_kind_words():
-    arthur, robot, log = run_visit(TalkLLM(), ["I had a long day at work.", "Yes", "No."], label="sad")
-    assert any(t.startswith(lines.S2["sad_talk"]) and "Hennessy" in t for t in robot.said)
+def test_sad_guest_who_orders_without_an_llm_answer_hears_the_kind_words_first():
+    arthur, robot, log = run_visit(TalkLLM(), ["I had a long day at work. Surprise me.", "Yes", "No."], label="sad")
+    i = robot.said.index(lines.S1_LOW["sad_talk"])
+    assert robot.said[i + 1].endswith("?")                              # then the scripted recommendation
+    assert drinks(log, "served:")
 
 
 def test_alias_counts_as_naming_the_drink():
@@ -227,6 +228,16 @@ def test_upsell_is_made_by_the_llm_and_no_ends_the_visit():
     assert "enjoying their Mojito" in llm.asked[0]["situation"]
     assert [e["value"] for e in log.kinds("upsell")] == ["offered:Aperol Spritz", "declined"]
     assert "No problem - enjoy your Mojito!" in robot.said
+    assert log.kinds("script_complete")
+
+
+def test_no_thanks_to_the_upsell_gets_no_second_offer():
+    llm = TalkLLM(talk=[rec("Aperol Spritz", "Since you're celebrating, I can recommend the Aperol Spritz next. "
+                                             "Want one?"),
+                        rec("Hugo Spritz", "Then I can recommend the Hugo Spritz. Want one?")])
+    arthur, robot, log = run_visit(llm, ["Great, I just got promoted!", "A Mojito", "No thanks"], label="happy")
+    assert [e["value"] for e in log.kinds("upsell")] == ["offered:Aperol Spritz", "declined"]
+    assert lines.CHECKBACK_NO["happy"] in robot.said and not any("Hugo Spritz" in t for t in robot.said)
     assert log.kinds("script_complete")
 
 
@@ -326,3 +337,17 @@ def test_prompt_gets_the_whole_history():
     prompt, _, _ = build_prompt({"task": "rephrase", "state": "S7", "mood": "neutral", "seed": "Bye now, friend.",
                                  "history": turns})
     assert "line 0" in prompt and "line 29" in prompt
+
+
+def test_llm_pouring_a_category_order_at_once_becomes_a_plain_recommendation():
+    """Real Gemini run: "A beer please" -> the LLM served the Weissbier without a yes. Keep the pick, but ask
+    first, in the fixed words (no description)."""
+    llm = TalkLLM(talk=[{"action": "serve", "drink": "Franziskaner Weissbier", "say": "Coming right up, a wheat beer."},
+                        {"action": "serve", "drink": "Franziskaner Weissbier", "say": "Coming right up!"}])
+    arthur, robot, log = run_visit(llm, ["Fine.", "A beer please", "Yes", "No."])
+    line = next(t for t in robot.said if t.startswith(lines.S4_PLAIN.format(drink="Franziskaner Weissbier")))
+    assert "Munich" not in line and line.endswith(lines.WANT_ONE)
+    assert [(e["value"], e["why"]) for e in log.kinds("fallback") if e["value"].startswith("s4:")][0] == \
+        ("s4:fixed_wording", "serve_without_yes")
+    assert robot.said.index(line) < robot.said.index("Coming right up!")
+    assert drinks(log, "served:") == ["Franziskaner Weissbier"]

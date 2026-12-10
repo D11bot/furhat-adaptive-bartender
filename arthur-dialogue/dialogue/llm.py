@@ -2,9 +2,8 @@
 
 The instructions live in ../prompts/*.md (edit those, not this file):
   persona.md     system instruction for every call (Arthur's role, golden rules)
-  greeting.md    S1 greeting
   understand.md  classify every customer turn (JSON contract) + memory facts + "is the sentence complete?"
-  say.md         word a scripted line; the state guide (S2_checkin / S6_checkback / S7_farewell /
+  say.md         word a scripted line; the state guide (S2_checkin for S1/S2, S6_checkback / S7_farewell /
                  turn_taking .md) and the drink facts from data/drinks.json are added
   S4_recommend.md  S4: the LLM runs the recommendation talk and picks the drink from a list the code filtered
   joke.md        joke slot after serving (only with --llm-jokes)
@@ -34,7 +33,9 @@ PROMPTS = Path(__file__).resolve().parent.parent / "prompts"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 # Backups, each with its own free quota (Dec 2026): 3.1 Flash-Lite 15/min + 500/day, 3.6 Flash only 5/min + 20/day
 BACKUP_MODEL = "gemini-3.1-flash-lite,gemini-3.6-flash"
-GUIDES = {"S2": "S2_checkin", "S6": "S6_checkback", "S7": "S7_farewell", "turn_taking": "turn_taking"}
+# S1 hello is fixed (short); S1 / S2 lines that react to "How are you?" use the check-in guide
+GUIDES = {"S1": "S2_checkin", "S2": "S2_checkin", "S6": "S6_checkback", "S7": "S7_farewell",
+          "turn_taking": "turn_taking"}
 S4_ACTIONS = ("recommend", "explain", "serve", "ask", "options", "off_topic", "nothing")
 
 
@@ -51,14 +52,6 @@ def fill(template: str, **values) -> str:
 
 PERSONA = fill(load_prompt("persona"), gestures=", ".join(ARTHUR_LIBRARY))
 
-STYLE_HINT = {
-    "joke": "light joke or playful remark, self-irony about being only a head is welcome",
-    "casual": "relaxed, friendly opener, a little self-irony is fine",
-    "calm": "calm, warm, quiet; no jokes",
-    "short": "short, efficient, calm; no jokes, no small talk",
-    "ask": "neutral and friendly; you are not sure how they feel, so just ask",
-    "small_talk": "friendly small talk; you cannot see the customer",
-}
 JOKE_HINT = {
     "puns": "wordplay about drinks or the bar",
     "self_irony": "about being only a head, a robot, bolted to the counter",
@@ -66,11 +59,6 @@ JOKE_HINT = {
     "absurd": "a short surreal bar story",
 }
 
-GREETING_SCHEMA = {
-    "type": "object",
-    "properties": {"welcome": {"type": "string"}, "question": {"type": "string"}, "gesture": {"type": "string"}},
-    "required": ["welcome", "question"],
-}
 UNDERSTAND_SCHEMA = {
     "type": "object",
     "properties": {
@@ -117,10 +105,6 @@ def build_prompt(request: dict) -> Tuple[str, dict, float]:
     """(prompt, JSON schema, temperature) for one request. No network, so tests can check every prompt."""
     task = request.get("task")
     humour = "yes" if request.get("humour_allowed") else "no"
-    if task == "greeting":
-        return fill(load_prompt("greeting"), mood=request["mood"], style=request["style"],
-                    style_hint=STYLE_HINT.get(request["style"], ""), humour=humour,
-                    seed_welcome=request["seed_welcome"], seed_question=request["seed_question"]), GREETING_SCHEMA, 0.9
     if task == "understand":
         return fill(load_prompt("understand"), state=request.get("state"), question=request.get("question"),
                     pending=request.get("pending") or "none", mood=request.get("mood"),

@@ -140,15 +140,15 @@ def test_exhausted_candidates_do_not_crash_or_fall_back_to_an_invalid_drink():
     assert robot.said
 
 
-def test_second_checkin_turn_saves_preferences_and_memory():
-    a, robot, log = arthur_at('S2', answers=['A terrible day.', 'Nothing sweet; I have an exam tomorrow.'], mood='happy')
+def test_answer_to_how_are_you_saves_preferences_and_memory():
+    a, robot, log = arthur_at('S1', answers=['Stressed. Nothing sweet; I have an exam tomorrow.'], mood='sad')
     a.cfg.llm_enabled = True
-    a.phraser = RecordingLLM(understand=[u('small_talk', speech_sentiment='negative'),
+    a.visit.mood = None                                   # S1: the mood is fixed only after the answer
+    a.phraser = RecordingLLM(understand=[
         u('preference', speech_sentiment='negative', preferences={'avoid': ['sweet']}, remember=['has an exam tomorrow'])])
-    a.visit.open_question = 'How is your day?'
-    a.s2_checkin()
+    a.s1_greeting()
     assert a.visit.prefs.get('avoid') == ['sweet']
-    assert 'has an exam tomorrow' in a.visit.memory
+    assert 'has an exam tomorrow' in a.visit.memory and a.visit.mood == Mood.SAD
 
 
 def test_llm_cannot_erase_explicit_exclusions_or_no_alcohol():

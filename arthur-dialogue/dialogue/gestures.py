@@ -71,10 +71,16 @@ STYLE = {
 # Baseline condition: Smile and Nod only, independent of the face.
 BASELINE_STYLE = GestureStyle(0.5, (G("Smile", 0.6), G("Nod", 0.5)), None)
 
-# S0 idle expressions: small, neutral things a waiting bartender does.
+# S0 idle expressions: neutral things a waiting bartender does, strong enough to be seen.
 IDLE_GESTURES = (
-    G("Blink"), G("Smile", 0.4, 1.5), G("Thoughtful", 0.5, 1.5), G("BrowRaise", 0.4),
-    G("GazeAway", 0.5, 1.5), G("Roll", 0.3, 1.5), G("Nod", 0.3), G("Oh", 0.3),
+    G("Blink"), G("Smile", 0.5, 1.5), G("Thoughtful", 0.8, 1.5), G("BrowRaise", 0.6),
+    G("GazeAway", 0.8, 1.5), G("Roll", 0.5, 1.5), G("Nod", 0.5), G("Oh", 0.4),
+)
+
+# S0: spots Arthur looks at while nobody is there (meters relative to the robot: x sideways, y up, z ahead).
+IDLE_LOOKS = (
+    ("left", (0.8, 0.0, 1.5)), ("right", (-0.8, 0.0, 1.5)), ("door", (0.5, 0.15, 3.0)),
+    ("counter", (0.0, -0.35, 0.8)), ("ceiling", (-0.3, 0.45, 1.5)), ("ahead", (0.0, 0.0, 1.5)),
 )
 
 
@@ -87,6 +93,12 @@ def style_for(mood: Optional[Mood], adaptive: bool) -> GestureStyle:
 def pick_idle(rng: random.Random, last: Optional[str] = None) -> G:
     """A different idle expression than last time."""
     options = [g for g in IDLE_GESTURES if g.name != last] or list(IDLE_GESTURES)
+    return rng.choice(options)
+
+
+def pick_look(rng: random.Random, last: Optional[str] = None):
+    """A different spot to look at than last time: (name, (x, y, z))."""
+    options = [spot for spot in IDLE_LOOKS if spot[0] != last] or list(IDLE_LOOKS)
     return rng.choice(options)
 
 

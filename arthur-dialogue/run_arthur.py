@@ -4,7 +4,7 @@
   python run_arthur.py --simulate --camera 0               # console + Dan's webcam tracker
   python run_arthur.py --furhat 127.0.0.1 --camera 0       # virtual Furhat + webcam window + subtitle window
   options: --adaptive off (baseline)   --llm auto|gemini|off [--llm-rephrase off] [--llm-jokes]   --ssml
-           --voice NAME   --log-dir logs
+           --voice NAME   --log-dir logs   --idle-every 6   --no-whistle
 
 Gemini: put GEMINI_API_KEY=... into arthur-dialogue/.env (see .env.example). With --llm auto (default) Arthur
 uses Gemini when that key is there and google-genai is installed, otherwise the offline rules.
@@ -119,13 +119,16 @@ def main(argv=None):
     ap.add_argument("--llm-jokes", action="store_true",
                     help="joke slot: the LLM writes the joke in the style the bandit picked (fixed jokes = fallback)")
     ap.add_argument("--log-dir", default="logs")
-    ap.add_argument("--idle-every", type=float, default=20.0)
+    ap.add_argument("--idle-every", type=float, help="S0: an idle action about every N seconds (default 6)")
+    ap.add_argument("--no-whistle", action="store_true", help="S0: no whistling while nobody is there")
     ap.add_argument("--verbose", action="store_true", help="print every gesture and every log event")
     args = ap.parse_args(argv)
     load_env()
 
-    cfg = Config(adaptive=args.adaptive == "on", idle_gesture_every_s=args.idle_every,
+    cfg = Config(adaptive=args.adaptive == "on", whistle=not args.no_whistle,
                  llm_rephrase=args.llm_rephrase == "on", llm_jokes=args.llm_jokes)
+    if args.idle_every:
+        cfg.idle_gesture_every_s = args.idle_every
     log = EventLog(adaptive=cfg.adaptive, log_dir=args.log_dir, echo=args.verbose)
 
     live = try_arthur_live()

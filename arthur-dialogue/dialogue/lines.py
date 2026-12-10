@@ -3,7 +3,6 @@
 They are the scripted fallback and the style examples for the LLM.
 The LLM may vary the wording, never the intent.
 """
-from .moods import Mood
 
 SIGNATURE_QUESTION = "What can I pour you?"
 SIGNATURE_GOODBYE = "The bar's always open - well, until someone unplugs me."
@@ -17,101 +16,61 @@ STEP_INTO_FRAME = (
 )
 
 # ---------------------------------------------------------------- S1 Greeting
-# Every greeting: welcome + transparency line + question that opens the next step.
-# Two variants (A/B) per mood, as in the script. "style" is what Julian asked for:
-# a joke for good moods, a casual opener for neutral, calm for sad, short for angry.
-GREETING = {
-    Mood.HAPPY: {
-        "style": "joke",
-        "A": ("Well, look at that smile! Welcome to Arthur's.", "Are we celebrating something tonight?"),
-        "B": ("Now that's the face of someone with good news. Welcome in!", "So, what's the occasion?"),
-    },
-    Mood.NEUTRAL: {
-        "style": "casual",
-        "A": ("Good evening, welcome to Arthur's. I'm Arthur - bartender, listener and proud owner of zero arms.",
-              "How's your day been so far?"),
-        "B": ("Hi there, welcome in.", "Long day, or just getting started?"),
-    },
-    Mood.SURPRISED: {
-        "style": "joke",
-        "A": ("Oh, hello! Didn't expect a bartender who is only a head? Welcome to Arthur's.",
-              "Something unexpected happen today?"),
-        "B": ("Ha, that face! First time at a robot bar? Welcome in.", "Something unexpected happen today?"),
-    },
-    Mood.SAD: {
-        "style": "calm",
-        "A": ("Hey. Welcome in. Take a seat - there's no rush here.",
-              "Do you want to talk about it, or would you rather just have something nice?"),
-        "B": ("Evening. Make yourself comfortable. I'll keep it quiet unless you feel like talking.",
-              "Do you want to talk about it, or would you rather just have something nice?"),
-    },
-    Mood.ANGRY: {
-        "style": "short",
-        "A": ("Evening. Welcome to Arthur's.", "What can I get you?"),
-        "B": ("Hi.", "Let's get you something good, quickly. What can I get you?"),
-    },
-}
-
-# Face seen but not confident ("unclear", Dan's point 1): neutral lines, Arthur just asks.
-GREETING_UNCLEAR = {
-    "style": "ask",
-    "A": ("Hi there, welcome to Arthur's.", "How's your day going?"),
-    "B": ("Good evening, welcome in. I'm Arthur.", "How's your day going so far?"),
-}
-
-# Voice but no face ("no_face"): normal small talk, no mood adaptation.
-GREETING_NO_FACE = {
-    "style": "small_talk",
-    "A": ("Well, hello, voice from the side! Welcome to Arthur's - I'm the head behind the bar.",
-          "Busy evening out there?"),
-    "B": ("Welcome in, whoever you are - I can't quite see you, but I can definitely pour for you.",
-          "How's the evening treating you?"),
-}
-
+# Short on purpose (Julian, 10.12.): hello + transparency line, then "How are you?" as its own turn.
+# Arthur does not know the mood yet: it is fixed only after the guest answered (face + words).
+GREETING_SHORT = (
+    "Hi, welcome to Arthur's!",
+    "Hey there, welcome in! I'm Arthur.",
+    "Good evening, welcome to Arthur's!",
+)
 # Golden rule 3: every greeting says Arthur reads faces and stores nothing.
-TRANSPARENCY_PLAYFUL = ("Quick heads-up - and I am literally just a head - I read facial expressions "
-                        "to get your drink right. Nothing is saved.")
-TRANSPARENCY_CALM = "Just so you know, I read facial expressions to pick the right drink. Nothing is saved."
-TRANSPARENCY_NO_FACE = ("Quick heads-up: when I can see you, I read facial expressions to get your drink "
-                        "right. Nothing is saved.")
+TRANSPARENCY = "Heads-up: I read faces to pick your drink - nothing is saved."
+TRANSPARENCY_NO_FACE = "Heads-up: when I can see you, I read faces to pick your drink - nothing is saved."
+HOW_ARE_YOU = ("How are you doing today?", "How are you today?", "How's your day going?")
+# The guest asks back ("Good, and you?"): one short answer, then on with the script.
+ASKED_BACK = {"happy": "I'm great, thanks for asking!", "default": "I'm good, thanks for asking."}
 
 
-def transparency_for(mood, label: str) -> str:
-    if label == "no_face":
-        return TRANSPARENCY_NO_FACE
-    if mood in (Mood.SAD, Mood.ANGRY):
-        return TRANSPARENCY_CALM
-    return TRANSPARENCY_PLAYFUL
+def transparency_for(label: str) -> str:
+    return TRANSPARENCY_NO_FACE if label == "no_face" else TRANSPARENCY
 
 
 # ---------------------------------------------------------------- Global handlers
 CUSTOMER_LEFT = "Bye - come back soon!"
 
 
-# ---------------------------------------------------------------- S2 Check-in (max. 2 turns)
+# ---------------------------------------------------------------- S1 answer -> S2 or straight to the order
+# Sad and angry guests skip S2 (no joke): one calm line in S1, then the order question (-> S3).
+S1_LOW = {
+    "sad_talk": "That sounds really hard.",            # sad, bad news
+    "sad_fine": "Glad to hear it.",                    # sad face, "I'm fine, really."
+    "sad_other": "Okay. No rush here.",
+    "low_words": "Sorry to hear that.",                # bad news, face not sad
+    "angry_vent": "That would annoy anyone.",
+    "angry_other": "Fair enough.",
+}
+
+# ---------------------------------------------------------------- S2 Joke loop
+# Happy / neutral / surprise / unsure: react to the answer in a few words, tell one joke, watch the reaction
+# (smile or laugh = landed), then JOKE_LANDED / JOKE_MISSED (humour.py) and the order question.
 S2 = {
-    "happy_positive": "Congratulations!",
-    "happy_tease": "Soon you'll be too important to talk to a head like me.",
-    "happy_negative": "Oh - I read that wrong, I'm sorry. Want to tell me, or shall I just make you something nice?",
-    "neutral_positive": "Love to hear it. Let's make it even better.",
-    "neutral_short": "Fine is a fine start. Let's upgrade it.",
-    "neutral_negative": "Sorry to hear that. Let's at least get the drink right.",
-    "very_positive_neutral_face": "That's great news - your face is just playing it cool.",
-    "surprised_positive": "A good surprise? Then this calls for a drink with a twist.",
-    "surprised_negative": "Ouch, the bad kind of surprise. Let's get you something calming.",
-    "sad_talk": "That sounds really hard.",
-    "sad_drink": "Something nice it is, then.",
-    "sad_fine": "Glad to hear it. And if 'fine' needs a drink, I've got one.",
+    "celebrate": "Congratulations!",
+    "positive": "Love to hear it.",
+    "positive_neutral_face": "That's great news - your face is just playing it cool.",
+    "surprise": "A good surprise? I love those.",
+    "short": "Fine is a fine start.",
+    "other": "Good to have you here.",
+    "negative": "Sorry to hear that.",                       # baseline (same script)
+    "conflict": "You're smiling, but that sounds rough.",    # smile + bad news: cautious, no joke
+    "one_more": "Okay, one more.",                           # s2_max_jokes = 2 and the first one landed
+    "angry_vent": "That would annoy anyone. Let's make the next five minutes better.",   # S3 rules: angry small talk
     "sad_offer": "Let me get you something that helps a little - a {drink}?",   # what's in it: only if asked
-    "conflict": "You're smiling, but that sounds rough. Brave face, or good riddance?",
-    "conflict_brave": "Brave face it is. Let's at least get the drink right.",
-    "conflict_riddance": "Good riddance, then! Let's celebrate the fresh start.",
-    "angry_vent": "That would annoy anyone. Let's make the next five minutes better.",
 }
 
 # ---------------------------------------------------------------- S3-S4 Order and recommendation
 ORDER_PROMPT = {
-    "happy": "What can I pour you to celebrate?",
+    "happy": "What can I pour you?",
+    "celebrate": "What can I pour you to celebrate?",   # happy + something to celebrate
     "neutral": "What can I pour you? I'm happy to recommend something.",
     "surprise": "What can I pour you? Or shall I surprise you back?",
     "sad": "What would feel good right now?",
@@ -183,14 +142,14 @@ FAREWELL = {
 # ---------------------------------------------------------------- Global handlers
 # Silence: nothing at all was said. Per state, so the line fits the question (default for the rest).
 SILENCE_1 = {
-    "S2": "No pressure. Long day?",
+    "S1": "No pressure. Long day?",
     "S3": "Still deciding? I can recommend something.",
     "S4": "No rush. The {pending}, or something else?",
     "S6": "Still with me?",
     "default": "Still with me?",
 }
 SILENCE_2 = {
-    "S2": "Let's get you a drink, then.",
+    "S1": "Let's get you a drink, then.",
     "S3": "If you can't decide, I can surprise you.",
     "S4": "Tell you what - just say yes or no.",
     "default": "I'll be right here.",

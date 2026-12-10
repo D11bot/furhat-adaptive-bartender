@@ -1,4 +1,4 @@
-<!-- Every customer turn (S2-S7). Classify only, never write Arthur's reply.
+<!-- Customer turns: the answer to "How are you?" (S1), S6 and the scripted S4 fallback. Classify only, never write Arthur's reply.
      Placeholders: {state} {question} {pending} {mood} {memory} {history} {utterance} {menu} -->
 Task: classify the customer's last utterance for the bar's state machine. Do NOT write Arthur's reply.
 Current state: {state}. The question Arthur just asked: "{question}".

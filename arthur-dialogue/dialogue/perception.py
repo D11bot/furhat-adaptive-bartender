@@ -2,8 +2,10 @@
 
 Every source returns a moods.Reading (label + optional margin). The dialogue
 only needs read(); everything else (window, margin threshold tau = 1.0) lives
-in Dan's expression module.
+in Dan's expression module. seen_since(label, t) answers "did they smile while
+Arthur was listening?" (S2 joke reaction); sources without it fall back to read().
 """
+import collections
 import textwrap
 import threading
 import time
@@ -25,20 +27,56 @@ def to_reading(raw: Any) -> Reading:
     return Reading(normalise_label(raw))
 
 
+class LabelHistory:
+    """Recent label changes with their time (the dialogue clock: time.monotonic in the live system)."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic, keep_s: float = 120.0):
+        self.clock = clock
+        self.keep_s = keep_s
+        self._lock = threading.Lock()
+        self._items = collections.deque()        # (t, label)
+
+    def push(self, label: str) -> None:
+        now = self.clock()
+        with self._lock:
+            if self._items and self._items[-1][1] == label:
+                return
+            self._items.append((now, label))
+            while len(self._items) > 1 and now - self._items[1][0] > self.keep_s:
+                self._items.popleft()
+
+    def seen_since(self, label: str, since: float) -> bool:
+        with self._lock:
+            items = list(self._items)
+        current = None
+        for t, lab in items:
+            if t <= since:
+                current = lab
+            elif lab == label:
+                return True
+        return current == label
+
+
 class ManualPerception:
     """Label set by hand: keyboard in the simulator, or a test."""
 
     def __init__(self, label: str = "no_face"):
         self._lock = threading.Lock()
         self._reading = to_reading(label)
+        self.history = LabelHistory()
+        self.history.push(self._reading.label)
 
     def set(self, label: Any) -> None:
         with self._lock:
             self._reading = to_reading(label)
+        self.history.push(self._reading.label)
 
     def read(self) -> Reading:
         with self._lock:
             return self._reading
+
+    def seen_since(self, label: str, since: float) -> bool:
+        return self.history.seen_since(label, since)
 
 
 class TimelinePerception:
@@ -55,6 +93,15 @@ class TimelinePerception:
             if t <= now:
                 current = label
         return to_reading(current)
+
+    def seen_since(self, label: str, since: float) -> bool:
+        now, current = self.clock(), "no_face"
+        for t, lab in self.timeline:
+            if t <= since:
+                current = lab
+            elif t <= now and to_reading(lab).label == label:
+                return True
+        return to_reading(current).label == label
 
 
 class CallablePerception:
@@ -101,6 +148,7 @@ class WebcamPerception:
             raise RuntimeError(f"Cannot open camera {camera} (on Windows try --camera 1)")
         self.trajectory = trajectory
         self.state = live.EmotionState()
+        self.history = LabelHistory()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
@@ -115,6 +163,7 @@ class WebcamPerception:
             st = self.tracker.update(frame)
             if st is not last:
                 self.state, last = st, st
+                self.history.push(to_reading(st).label)
                 if self.trajectory is not None:
                     self.trajectory.push(st)
             gui = False
@@ -170,6 +219,9 @@ class WebcamPerception:
 
     def read(self) -> Reading:
         return to_reading(self.state)
+
+    def seen_since(self, label: str, since: float) -> bool:
+        return self.history.seen_since(label, since)
 
     def close(self):
         self._stop.set()
