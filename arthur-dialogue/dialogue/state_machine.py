@@ -51,6 +51,7 @@ class Visit:
     driving: bool = False
     drinks: List[str] = field(default_factory=list)
     order: Optional[str] = None            # drink to serve in S5
+    pending_changes: Dict[str, object] = field(default_factory=dict)  # applied only after accepting a substitute
     pending: Optional[str] = None          # recommended drink waiting for yes / no
     declines: int = 0
     alcohol_suggestions: int = 0
@@ -415,13 +416,13 @@ class Arthur:
         if strategy:
             self.log.log_event("strategy", strategy)
         prompt = lines.ORDER_PROMPT[self._mood_key()]
-        if suggest:
-            names = [n for n in suggest if self._alcohol_ok() or not menu.MENU[n].alcohol]
-            if not names:
-                names = [menu.non_alcoholic(menu.MENU[suggest[0]]).name]
+        names = [n for n in suggest if menu.matches(menu.MENU[n], self.visit.prefs, self._alcohol_ok())]
+        if names:
             prompt += " The " + " or the ".join(names) + " would fit"
-            if all(menu.MENU[n].alcohol for n in names):        # golden rule 8: always a non-alcoholic option
-                prompt += f" - or the {menu.non_alcoholic(menu.MENU[names[0]]).name} without alcohol"
+            alt = menu.non_alcoholic(menu.MENU[names[0]])
+            if all(menu.MENU[n].alcohol for n in names) and menu.matches(
+                    alt, self.visit.prefs, alcohol_ok=False, check_category=False):
+                prompt += f" - or the {alt.name} without alcohol"
             prompt += "."
             self._count_alcohol([menu.MENU[n] for n in names])
         self._say_line(f"{ack} {prompt}")
@@ -451,17 +452,18 @@ class Arthur:
                 d = alt
             else:
                 line = f"{lines.WHATS_IN.format(what=d.what)} {lines.WANT_ONE}"
-            self._say_line(line, gesture=self._mood_gesture(), guide="S4")
-            v.pending = d.name
-            return self._goto("S4")
+            return self._offer(d, line)
         if nlu.drink:
             d = menu.MENU[nlu.drink]
+            v.prefs.pop("category", None)  # a named order explicitly chooses its own category
             if d.alcohol and v.driving:
                 alt = menu.non_alcoholic(d)
                 return self._offer(alt, lines.DRIVING.format(drink=alt.name) + " Want that instead?")
             if d.alcohol and v.prefs.get("alcohol") is False:      # "a Moscow Mule without alcohol" (bug 1)
                 alt = menu.non_alcoholic(d)
                 return self._offer(alt, lines.NO_ALC_VERSION.format(drink=alt.name, note=alt.serve_note))
+            if not menu.matches(d, v.prefs, self._alcohol_allowed()):
+                return self._offer(d, "")
             self._say_line(lines.CONFIRM.format(drink=d.name), gesture=G("Nod", 0.5))
             v.order = d.name
             self.log.log_event("drink", f"ordered:{d.name}")
@@ -475,7 +477,7 @@ class Arthur:
             alt = menu.closest_unknown(nlu.unknown_drink)[1]
             if alt.alcohol and not self._alcohol_ok():
                 alt = menu.non_alcoholic(alt)
-            return self._offer(alt, lines.NOT_ON_MENU.format(drink=alt.name))
+            return self._offer(alt, lines.UNAVAILABLE.format(request=nlu.unknown_drink), different=True)
         if nlu.intent == "ask_menu":
             self._say_line(self._three_options())
             self.visit.prompted = True
@@ -487,7 +489,7 @@ class Arthur:
             return self._goto("S3")
         if nlu.intent == "preference" and nlu.driving and not nlu.preferences.get("taste"):
             alt = menu.recommend(self._rec_mood(), v.prefs, alcohol_ok=False, adaptive=self.cfg.adaptive)
-            return self._offer(alt, lines.DRIVING.format(drink=alt.name) + " " + lines.WANT_ONE)
+            return self._offer(alt, lines.DRIVING.format(drink=alt.name) + " " + lines.WANT_ONE if alt else "")
         if self.cfg.adaptive and v.mood == Mood.ANGRY and nlu.sentiment == "negative" and nlu.intent == "small_talk":
             d = menu.role("calm")
             return self._offer(d, lines.S2["angry_vent"] + " " + lines.ANGRY_COLD.format(drink=d.name, what=d.what))
@@ -502,7 +504,7 @@ class Arthur:
         if v.pending is None:
             d = menu.recommend(self._rec_mood(), v.prefs, exclude=v.drinks + v.declined,
                                alcohol_ok=self._alcohol_ok(), adaptive=self.cfg.adaptive)
-            return self._offer(d, self._recommend_line(d), goto=False) or self.s4_recommend()
+            return self._offer(d, self._recommend_line(d) if d else "", goto=False) or self.s4_recommend()
         nlu = self.get_answer("S4", f"Want a {v.pending}?", options=self._options_line())
         pending = menu.MENU[v.pending]
         if nlu.intent == "forced":
@@ -515,18 +517,22 @@ class Arthur:
                 v.declined.append(pending.name)
             v.pending = None
             return self._handle_order(nlu)
-        if nlu.intent == "order_category":
+        if nlu.intent in ("order_category", "order_unknown"):
             v.pending = None
             return self._handle_order(nlu)
         if nlu.intent in ("accept", "order"):                      # only a clear yes counts (bug 6: "Hmm" is not a yes)
             self._keep_prefs(nlu)
-            if pending.alcohol and not self._alcohol_allowed():    # "yes, but no alcohol" / "yes, but I'm driving"
-                alt = menu.non_alcoholic(pending)
-                self._say_line(lines.NO_ALC_SWITCH.format(drink=alt.name, note=alt.serve_note), gesture=G("Nod", 0.5))
-                pending = alt
-            else:
-                self._say_line(lines.ACCEPT_PLAYFUL if self._mood_key() in ("happy", "neutral", "surprise")
-                               else lines.ACCEPT_CALM, gesture=G("Nod", 0.5))
+            changes = {k: value for k, value in v.pending_changes.items() if k not in nlu.preferences}
+            effective = dict(v.prefs, **changes)
+            if not menu.matches(pending, effective, self._alcohol_allowed()):
+                v.pending = None
+                alt = menu.non_alcoholic(pending) if pending.alcohol and not self._alcohol_allowed() else None
+                line = lines.NO_ALC_VERSION.format(drink=alt.name, note=alt.serve_note) if alt else ""
+                return self._offer(alt, line)
+            v.prefs.update(changes)
+            v.pending_changes = {}
+            self._say_line(lines.ACCEPT_PLAYFUL if self._mood_key() in ("happy", "neutral", "surprise")
+                           else lines.ACCEPT_CALM, gesture=G("Nod", 0.5))
             self.log.log_event("recommendation", "accepted")
             v.order, v.pending, v.hesitations = pending.name, None, 0
             return self._goto("S5")
@@ -565,19 +571,52 @@ class Arthur:
         v.prompted = True
         return self._goto("S3")
 
-    def _offer(self, d: "menu.Drink", line: str, goto: bool = True):
-        """Recommend one drink and wait for yes / no in S4. Golden rule 8: a non-alcoholic option is always offered."""
+    def _offer(self, d: Optional["menu.Drink"], line: str, goto: bool = True, *, different: bool = False):
+        """Validate every proposal; any relaxed category/temperature needs a fresh yes."""
         v = self.visit
+        v.order = None
+        v.pending_changes = {}
+        allowed = self._alcohol_ok()
+        excluded = v.drinks + v.declined
+        if not menu.matches(d, v.prefs, allowed):
+            if not different:
+                line = lines.CONSTRAINT_MISMATCH if d else ""
+            d = menu.recommend(self._rec_mood(), v.prefs, exclude=excluded,
+                               alcohol_ok=allowed, adaptive=self.cfg.adaptive)
+            different = True
+        if d is None:
+            relaxed = dict(v.prefs)
+            relaxed.pop("category", None)
+            if relaxed.get("temperature") == "hot":
+                relaxed["temperature"] = "cold"
+            water = menu.role("water")
+            d = water if water.name not in excluded and menu.matches(water, relaxed, allowed) else menu.recommend(
+                self._rec_mood(), relaxed, exclude=excluded, alcohol_ok=allowed, adaptive=self.cfg.adaptive)
+            explanation = lines.NO_HOT if v.prefs.get("temperature") == "hot" else lines.NO_MATCH
+            line = (line + " " if different and line else "") + explanation
+            different = True
+            if d is None:
+                v.pending = None
+                self._say(line + " Which other drink would you like?")
+                return self._goto("S3")
+            if v.prefs.get("temperature") == "hot":
+                v.pending_changes["temperature"] = "cold"
+            if v.prefs.get("category") and not menu.matches_category(d, v.prefs["category"]):
+                v.pending_changes["category"] = d.category
+        if different:
+            line = (line + " " if line else "") + lines.DIFFERENT_OPTION.format(drink=d.name, note=d.serve_note)
         if d.alcohol:
-            if not self._alcohol_ok():
-                d = menu.non_alcoholic(d)
-                line = self._recommend_line(d)
-            else:
-                line += lines.NON_ALC_ADDON.format(drink=menu.non_alcoholic(d).name)
-                self._count_alcohol([d])
+            alt = menu.non_alcoholic(d)
+            if menu.matches(alt, v.prefs, alcohol_ok=False, check_category=False):
+                line += lines.NON_ALC_ADDON.format(drink=alt.name)
+        if d.alcohol:
+            self._count_alcohol([d])
         if not line.rstrip().endswith("?"):
             line += " " + lines.WANT_ONE
-        self._say_line(line, gesture=self._mood_gesture(), guide="S4")   # LLM recommends, wherever it is offered
+        if different:
+            self._say(line)  # keep the missing-item/difference disclosure intact
+        else:
+            self._say_line(line, gesture=self._mood_gesture(), guide="S4")
         v.pending = d.name
         v.recommended_once = True
         self.log.log_event("strategy", f"recommend:{d.name}")
@@ -593,8 +632,6 @@ class Arthur:
             parts.append("not " + " or ".join(v.prefs["avoid"][:2]))
         if v.prefs.get("alcohol") is False and not d.alcohol:
             parts.append("no alcohol")
-        if v.prefs.get("temperature") == "hot" and d.warming:
-            parts.append("warming")
         if parts:
             pref = " and ".join(parts)
             return lines.PREFERENCE_MATCH.format(pref=pref[0].upper() + pref[1:], drink=d.name) + f" {d.what}."
@@ -607,6 +644,8 @@ class Arthur:
     def s5_serve(self) -> str:
         v = self.visit
         d = menu.MENU[v.order]
+        if not menu.matches(d, v.prefs, self._alcohol_allowed()):
+            return self._offer(d, "")
         key = self._mood_key()
         tips = [lines.SERVE_TIPS[0]]                                             # "Take your time drinking."
         if d.alcohol and key in ("happy", "neutral", "surprise") and not v.cautious:   # playful ones: never when low
@@ -658,15 +697,17 @@ class Arthur:
             if nlu.intent == "whats_in":                           # "what's in it?" -> explain the offer first
                 nlu.drink = nlu.drink or offer.name
                 return self._handle_order(nlu)
+            if nlu.intent == "order_unknown":
+                return self._handle_order(nlu)
             if nlu.drink or nlu.intent == "order_category":
                 self.log.log_event("upsell", "accepted")
                 return self._handle_order(nlu)
             if nlu.intent == "accept":
+                if not menu.matches(offer, v.prefs, self._alcohol_allowed()):
+                    alt = menu.non_alcoholic(offer) if offer.alcohol and not self._alcohol_allowed() else None
+                    line = lines.NO_ALC_VERSION.format(drink=alt.name, note=alt.serve_note) if alt else ""
+                    return self._offer(alt, line)
                 self.log.log_event("upsell", "accepted")
-                if offer.alcohol and not self._alcohol_allowed():  # "yes, but no alcohol / I'm driving" (bug 2)
-                    offer = menu.non_alcoholic(offer)
-                    self._say_line(lines.NO_ALC_SWITCH.format(drink=offer.name, note=offer.serve_note))
-                    kind = "switched"
                 v.order = offer.name
                 if kind == "happy":
                     self._say_line(lines.ANOTHER_ROUND.format(drink=offer.name))
@@ -678,7 +719,15 @@ class Arthur:
         if key == "sad" or (started_low and v.label_at_start == "sad"):
             self._say_line(lines.CHECKBACK["sad"], gesture=G("Nod", 0.4, 1.5))
             nlu = self.get_answer("S6", "Can I bring you a glass of water?")
+            if nlu.intent == "order_unknown":
+                return self._handle_order(nlu)
             if nlu.intent in ("accept", "order") or nlu.drink in ("Water", "Sparkling Water"):
+                effective = dict(v.prefs)
+                effective.pop("category", None)  # the guest just accepted this specific water offer
+                if not menu.matches(menu.role("water"), effective, alcohol_ok=False):
+                    return self._offer(menu.role("water"), "")
+                if "category" in v.prefs:
+                    v.prefs["category"] = menu.role("water").category
                 self._say(lines.FREE_WATER, rate=self._rate())
                 self.log.log_event("drink", "served:water (free)")
             return self._goto("S7")
@@ -691,25 +740,24 @@ class Arthur:
         self._say_line(lines.CHECKBACK["neutral"])
         nlu = self.get_answer("S6", "How's the drink?")
         self._keep_prefs(nlu)
-        if nlu.drink or nlu.intent == "order_category":
+        if nlu.drink or nlu.intent in ("order_category", "order_unknown"):
             return self._handle_order(nlu)
         if (nlu.wants_other or nlu.sentiment == "negative" and nlu.intent in ("decline", "preference")) \
                 and len(v.drinks) < self.cfg.max_drinks:            # "too sweet, something else?" (bug 7)
             self.log.log_event("replacement", v.drinks[-1] if v.drinks else "-")
             d = menu.recommend(self._rec_mood(), v.prefs, exclude=v.drinks + v.declined,
                                alcohol_ok=self._alcohol_ok(), adaptive=self.cfg.adaptive)
-            return self._offer(d, lines.REPLACE.format(drink=d.name, what=d.what))
+            return self._offer(d, lines.REPLACE.format(drink=d.name, what=d.what) if d else "")
         self._say_line(lines.HOW_IS_IT_POSITIVE if nlu.sentiment == "positive" or nlu.intent == "accept"
                        else lines.HOW_IS_IT_OTHER)
         return self._goto("S7")
 
-    def _upsell_drink(self, d: "menu.Drink") -> "menu.Drink":
-        if d.name in self.visit.drinks or d.name in self.visit.declined:
+    def _upsell_drink(self, d: Optional["menu.Drink"]) -> Optional["menu.Drink"]:
+        if d is None or d.name in self.visit.drinks or d.name in self.visit.declined or not menu.matches(
+                d, self.visit.prefs, self._alcohol_ok()):
             d = menu.recommend(self._rec_mood(), self.visit.prefs, exclude=self.visit.drinks + self.visit.declined,
                                alcohol_ok=self._alcohol_ok(), adaptive=self.cfg.adaptive)
-        if d.alcohol and not self._alcohol_ok():
-            d = menu.non_alcoholic(d)
-        if d.alcohol:
+        if d and d.alcohol:
             self._count_alcohol([d])
         return d
 
@@ -776,6 +824,7 @@ class Arthur:
                     self._say_line(lines.STILL_THINKING.get(state, lines.STILL_THINKING["default"]),
                                    guide="turn_taking")
                     continue
+            self._keep_prefs(nlu)
             self._note("understood", self.describe(nlu))
             self._backchannel()
             if nlu.driving and not self.visit.driving:
@@ -858,7 +907,7 @@ class Arthur:
         if intent not in INTENTS:
             self.log.log_event("fallback", "nlu:invalid_intent", state=state)
             return rules
-        if rules.intent in ("safety", "rude"):        # never let the LLM talk us out of these
+        if rules.intent in ("safety", "rude", "thinking", "goodbye", "decline"):  # refusal is never acceptance
             return rules
         drink = menu.find(str(data.get("drink") or "")) if data.get("drink") else None
         out = NLU(text=text, intent=intent, drink=drink.name if drink else None, source="llm")
@@ -902,6 +951,20 @@ class Arthur:
         out.stated_mood = data.get("stated_mood") or rules.stated_mood
         ans = data.get("offtopic_answer")
         out.answer = ans.strip() if isinstance(ans, str) and 0 < len(ans.split()) <= 25 else None
+        # Explicit exclusions from the customer's words survive an incomplete LLM interpretation.
+        avoid = list(dict.fromkeys(list(out.preferences.get("avoid") or []) + list(rules.preferences.get("avoid") or [])))
+        if avoid:
+            out.preferences["avoid"] = avoid
+            out.preferences["taste"] = [x for x in out.preferences.get("taste", []) if x not in avoid]
+        if rules.preferences.get("alcohol") is False or out.driving:
+            out.preferences["alcohol"] = False
+        if rules.preferences.get("temperature"):
+            out.preferences["temperature"] = rules.preferences["temperature"]
+        if rules.category:
+            out.category = rules.category
+            out.preferences["category"] = rules.category
+        if rules.intent == "order_unknown":
+            out.intent, out.unknown_drink, out.drink = "order_unknown", rules.unknown_drink, None
         return out
 
     def _check_left(self) -> None:
@@ -1083,11 +1146,24 @@ class Arthur:
             self.log.log_event("alcohol_suggestion", self.visit.alcohol_suggestions)
 
     def _three_options(self) -> str:
-        ds = menu.three_for(self._rec_mood(), self._alcohol_ok())
+        excluded = set(self.visit.drinks + self.visit.declined)
+        ds = [d for d in menu.three_for(self._rec_mood(), self._alcohol_ok(), self.visit.prefs)
+              if d.name not in excluded]
         for extra in (menu.role("water"), menu.MENU["Sparkling Water"], menu.MENU["Cola"]):
-            if len(ds) < 3 and extra not in ds:
+            if len(ds) < 3 and extra not in ds and extra.name not in excluded and menu.matches(
+                    extra, self.visit.prefs, self._alcohol_ok()):
                 ds.append(extra)
+        while len(ds) < 3:
+            extra = menu.recommend(self._rec_mood(), self.visit.prefs,
+                                   exclude=excluded | {d.name for d in ds},
+                                   alcohol_ok=self._alcohol_ok(), adaptive=self.cfg.adaptive)
+            if extra is None:
+                break
+            ds.append(extra)
         self._count_alcohol(ds)
+        if len(ds) < 3:
+            return ("I can offer " + " or ".join(d.name for d in ds) + ". Which would you like?") if ds else (
+                lines.NO_MATCH + " Would you like a different option?")
         return lines.THREE_OPTIONS.format(a=ds[0].name, an=ds[0].serve_note, b=ds[1].name, bn=ds[1].serve_note,
                                           c=ds[2].name, cn=ds[2].serve_note)
 

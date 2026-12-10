@@ -146,7 +146,7 @@ def preferences(t: str) -> Dict[str, object]:
         p["alcohol"] = False
     elif _has(r"\b(alcohol|boozy|something strong|with a kick)\b", t):
         p["alcohol"] = True
-    if _has(r"\b(warm|hot|heat)\b", t) and not _has(r"\bhot chocolate\b", t):
+    if _has(r"\b(warm|hot|heat)\b", t):
         p["temperature"] = "hot"
     elif _has(r"\b(cold|iced|chilled|cool)\b", t) and not _has(r"cool down", t):
         p["temperature"] = "cold"
@@ -203,6 +203,8 @@ class RuleNLU:
             r.intent, r.drink = "whats_in", d.name          # asks about it, does not order it
         elif d:
             r.intent, r.drink = "order", d.name
+        elif menu.closest_unknown(t) and not cat and not _has(DECLINE, t):
+            r.intent, r.unknown_drink = "order_unknown", menu.closest_unknown(t)[0]
         elif cat and not _has(WHATS_IN, t) and not _has(ASK_MENU, t):
             r.intent, r.category = "order_category", cat
             r.preferences["category"] = cat

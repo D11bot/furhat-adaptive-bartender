@@ -64,8 +64,8 @@ def _load(path: Path = DATA):
 
 MENU, HOUSE, CATEGORY_WORDS, ROLES, THREE = _load()
 
-# Not on the menu -> closest match (script: "offers the closest match"). Categories (beer, vodka, ...) are not
-# here: they get the house pick instead.
+# Missing drinks have suggested alternatives, not equivalent recipes. The dialogue must
+# disclose the difference and ask before serving. Categories use their house picks.
 CLOSEST = {
     "wine": "Hugo Spritz", "red wine": "Hugo Spritz", "white wine": "Hugo Spritz", "rose": "Hugo Spritz",
     "champagne": "Aperol Spritz", "prosecco": "Aperol Spritz", "sekt": "Aperol Spritz", "cider": "Radler",
@@ -136,29 +136,50 @@ def non_alcoholic(d: Drink) -> Drink:
     return alt if alt is not None and not alt.alcohol else role("calm")
 
 
+def matches_category(d: Drink, category: str) -> bool:
+    if d.category == category:
+        return True
+    if category in ("vodka", "rum"):
+        return d.alcohol and _word_in(category, d.what.lower())
+    if category == "shot":
+        return d.alcohol and _word_in("shot", d.what.lower())
+    return False
+
+
+def matches(d: Optional[Drink], prefs: Dict[str, object], alcohol_ok: bool = True,
+            check_category: bool = True) -> bool:
+    """Mandatory requirements, shared by selection, offers and final confirmation."""
+    if d is None or (d.alcohol and (not alcohol_ok or prefs.get("alcohol") is False)):
+        return False
+    if set(prefs.get("avoid") or ()) & set(d.taste):
+        return False
+    # This menu has no hot drinks; warming spirits are not a temperature match.
+    if prefs.get("temperature") == "hot":
+        return False
+    category = prefs.get("category")
+    return not check_category or not category or matches_category(d, category)
+
+
 def recommend(mood: Optional[Mood], prefs: Dict[str, object], exclude: Iterable[str] = (),
-              alcohol_ok: bool = True, adaptive: bool = True) -> Drink:
+              alcohol_ok: bool = True, adaptive: bool = True) -> Optional[Drink]:
     """Mood + profile (adaptive) or profile only (baseline).
-    Score = wanted tastes + category + temperature + alcohol wish + mood fit - tastes the guest said no to."""
+    Filter explicit requirements first; rank eligible drinks using the existing preferences."""
     exclude = set(exclude)
     want_alcohol = prefs.get("alcohol")
-    tastes, avoid = list(prefs.get("taste", ()) or ()), set(prefs.get("avoid", ()) or ())
+    tastes = list(prefs.get("taste", ()) or ())
     best, best_score = None, -1e9
     for d in MENU.values():
         if d.name in exclude:
             continue
-        if d.alcohol and (not alcohol_ok or want_alcohol is False):
+        if not matches(d, prefs, alcohol_ok):
             continue
         score = 0.0
         for t in tastes:
             score += 2.0 if t in d.taste else 0.0
-        score -= 3.0 * len(avoid & set(d.taste))
         if prefs.get("category") and d.category == prefs["category"]:
             score += 2.5
         temp = prefs.get("temperature")
-        if temp == "hot":
-            score += 1.0 if d.warming else 0.0
-        elif temp == "cold":
+        if temp == "cold":
             score += 0.5 if not d.warming else -1.0
         if want_alcohol is True:
             score += 1.0 if d.alcohol else -1.0
@@ -175,12 +196,12 @@ def recommend(mood: Optional[Mood], prefs: Dict[str, object], exclude: Iterable[
     return best
 
 
-def three_for(mood: Optional[Mood], alcohol_ok: bool = True) -> List[Drink]:
+def three_for(mood: Optional[Mood], alcohol_ok: bool = True, prefs: Optional[Dict[str, object]] = None) -> List[Drink]:
     names = THREE.get((mood or Mood.NEUTRAL).value, THREE["neutral"])
     out = [MENU[n] if alcohol_ok else non_alcoholic(MENU[n]) for n in names]
     seen, uniq = set(), []
     for d in out:
-        if d.name not in seen:
+        if d.name not in seen and matches(d, prefs or {}, alcohol_ok):
             seen.add(d.name)
             uniq.append(d)
     return uniq

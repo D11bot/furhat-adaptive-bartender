@@ -32,7 +32,7 @@
     "whiskey": ["whiskey", "whisky", "scotch", "single malt"],
     "spritz": ["spritz"],
     "mocktail": ["mocktail", "mocktails", "virgin cocktail", "alcohol free cocktail"],
-    "softdrink": ["soft drink", "softdrink", "soda", "lemonade", "juice", "something non alcoholic"],
+    "softdrink": ["soft drink", "softdrink", "soda", "something non alcoholic"],
     "shot": ["shot", "shots"]
   },
 
@@ -60,7 +60,7 @@
   "drinks": [
     {"name": "Aperol Spritz", "category": "spritz", "alcohol": true,
      "description": "Aperol, prosecco and a splash of soda with an orange slice. Bitter-sweet and bubbly",
-     "taste": ["bitter", "citrus", "sparkling", "fresh"], "moods": ["happy"],
+     "taste": ["bitter", "sweet", "citrus", "sparkling", "fresh"], "moods": ["happy"],
      "aliases": ["aperol spritz", "aperol"], "non_alcoholic": "Virgin Hugo"},
     {"name": "Hugo Spritz", "category": "spritz", "alcohol": true,
      "description": "Prosecco with elderflower syrup, fresh mint, lime and soda. Light, floral and fresh",
@@ -72,8 +72,8 @@
      "taste": ["fresh", "citrus", "sweet", "sparkling"], "moods": ["neutral", "happy"],
      "aliases": ["mojito", "mohito"], "non_alcoholic": "Virgin Mojito"},
     {"name": "Moscow Mule", "category": "cocktail", "alcohol": true,
-     "description": "Absolut vodka, ginger beer and lime in a copper mug. Spicy, fresh and fizzy",
-     "taste": ["spicy", "fresh", "citrus", "sparkling"], "moods": ["neutral", "surprise"],
+     "description": "Absolut vodka, sweetened ginger beer and lime in a copper mug. Spicy, fresh and fizzy",
+     "taste": ["spicy", "sweet", "fresh", "citrus", "sparkling"], "moods": ["neutral", "surprise"],
      "aliases": ["moscow mule", "mule"], "non_alcoholic": "Virgin Mojito"},
     {"name": "Cuba Libre", "category": "cocktail", "alcohol": true,
      "description": "Havana Club rum and cola with plenty of fresh lime",
@@ -85,7 +85,7 @@
      "aliases": ["sex on the beach"], "non_alcoholic": "Virgin Sex on the Beach"},
     {"name": "Negroni", "category": "cocktail", "alcohol": true,
      "description": "Gin, Campari and red vermouth, stirred over ice with an orange peel. Bitter and strong",
-     "taste": ["bitter", "strong"], "moods": ["surprise", "neutral"],
+     "taste": ["bitter", "sweet", "strong"], "moods": ["surprise", "neutral"],
      "aliases": ["negroni"], "non_alcoholic": "Virgin Hugo"},
 
     {"name": "Havana Cola", "category": "longdrink", "alcohol": true,
@@ -101,8 +101,8 @@
      "taste": ["fresh", "citrus", "sparkling"], "moods": ["neutral"],
      "aliases": ["vodka soda"], "non_alcoholic": "Sparkling Water"},
     {"name": "Vodka Lemon", "category": "longdrink", "alcohol": true,
-     "description": "Absolut vodka with bitter lemon on ice. Fresh and a little sour",
-     "taste": ["citrus", "sour", "sparkling"], "moods": ["neutral"],
+     "description": "Absolut vodka with sweetened bitter lemon on ice. Fresh and a little sour",
+     "taste": ["sweet", "citrus", "sour", "sparkling"], "moods": ["neutral"],
      "aliases": ["vodka lemon", "vodka bitter lemon"], "non_alcoholic": "Sprite"},
 
     {"name": "Franziskaner Weissbier", "category": "beer", "alcohol": true,

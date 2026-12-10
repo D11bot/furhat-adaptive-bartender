@@ -118,7 +118,12 @@ ORDER_PROMPT = {
     "angry": "What can I get you?",
 }
 CONFIRM = "One {drink}, coming right up."
-NOT_ON_MENU = "I'm out of that one, but the {drink} is a close cousin. Want that instead?"
+UNAVAILABLE = "I don't have {request} on this menu."
+NO_MATCH = "I don't have a drink matching those requirements."
+NO_HOT = "I don't serve hot drinks on this menu."
+CONSTRAINT_MISMATCH = "That drink doesn't match your requirements."
+DIFFERENT_OPTION = "The {drink} - {note} - is a different option. Would you like that instead?"
+NOT_ON_MENU = "I don't have that drink. The {drink} is a different option. Want that instead?"
 THREE_OPTIONS = "We've got the {a} - {an}, the {b} - {bn}, or the {c} - {cn}. Which one sounds good?"
 OPTIONS_FALLBACK = "A beer, a cocktail, or something without alcohol?"
 PRESCRIBE = "Then I prescribe a {drink}. Bartender's orders."

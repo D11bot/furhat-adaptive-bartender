@@ -158,9 +158,11 @@ def test_goodbye_early_mood_farewell():
     assert lines.FAREWELL["angry"] in said and log.kinds("goodbye_early")
 
 
-def test_drink_not_on_menu_offers_closest():
+def test_drink_not_on_menu_discloses_a_different_option_before_serving():
     _, _, log, said = visit([(0, "neutral")], ["Fine.", "A glass of wine please", "Sure."])
-    assert "I'm out of that one, but the Hugo Spritz" in said
+    assert "I don't have wine" in said and "different option" in said
+    assert "close cousin" not in said
+    assert any(e["value"] == "served:Hugo Spritz" for e in log.kinds("drink"))
     assert "Virgin Hugo if you'd rather skip the alcohol" in said    # golden rule 8
 
 
