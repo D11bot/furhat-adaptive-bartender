@@ -425,8 +425,16 @@ class Arthur:
             else:
                 v.prefs[k] = val
         for fact in nlu.remember or ():
-            if fact and fact not in v.memory:
-                v.memory.append(str(fact))
+            self._remember(fact, nlu.source)
+        if nlu.occasion in ("celebration", "after_work") and v.occasion == "none":
+            v.occasion = nlu.occasion                   # "A Mojito, it's my birthday" in S3 (rules, no LLM)
+
+    def _remember(self, fact, source: str = "llm") -> None:
+        """A fact about the guest for every later LLM call this visit (S2 -> S4 -> S6 -> S7), logged to check."""
+        fact = str(fact or "").strip()
+        if fact and fact not in self.visit.memory:
+            self.visit.memory.append(fact)
+            self.log.log_event("memory", fact, source=source, state=self.state)
 
     def _to_order(self, ack: str, suggest=(), strategy: Optional[str] = None) -> str:
         """Acknowledge, then ask the order question in the same turn -> S3."""
@@ -832,8 +840,7 @@ class Arthur:
         v = self.visit
         action, d, say = act["action"], menu.MENU.get(act["drink"] or ""), act["say"]
         for fact in act["remember"]:
-            if fact not in v.memory:
-                v.memory.append(fact)
+            self._remember(fact, "llm")
         self._note("understood", f"S4 {action}" + (f": {d.name}" if d else "") + "  [llm]")
         if nlu is not None and self.offscript.on_turn("S4", on_script=action != "off_topic") == FORCE:
             return self._s4_give_up()                       # off-script twice: scripted options (T11)

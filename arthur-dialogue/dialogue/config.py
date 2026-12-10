@@ -40,4 +40,4 @@ class Config:
     s4_max_turns: int = 6                    # LLM turns per S4 talk, then the scripted three options
     llm_understand_states: tuple = ("S2", "S4", "S6")    # S3: rules only (a menu drink is poured, the rest -> S4)
     llm_jokes: bool = False                  # joke slot: LLM writes the joke in the bandit's style (fixed jokes = fallback)
-    history_turns: int = 12                  # how many turns of this visit the LLM sees
+    history_turns: int = 40                  # lines of this visit the LLM sees: the whole visit (was 12: S2 fell out by S7)

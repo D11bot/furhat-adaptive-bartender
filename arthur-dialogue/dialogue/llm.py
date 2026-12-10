@@ -96,8 +96,9 @@ RECOMMEND_SCHEMA = {
 }
 
 
-def _history(turns, n: int = 12) -> str:
-    return " / ".join(f"{t['role']}: {t['text']}" for t in (turns or [])[-n:]) or "(none)"
+def _history(turns) -> str:
+    """The visit so far (the state machine already cut it to cfg.history_turns)."""
+    return " / ".join(f"{t['role']}: {t['text']}" for t in (turns or [])) or "(none)"
 
 
 def _memory(facts) -> str:

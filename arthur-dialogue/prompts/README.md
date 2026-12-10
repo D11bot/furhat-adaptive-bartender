@@ -36,9 +36,13 @@ valid JSON within 3 s, the same drink names as the scripted line (S6/S7 may also
 had), no other menu drinks, the question kept, not too long, gestures only from the library. The S4 talk has
 its own checks (above).
 
-**Memory:** `understand.md` returns up to two facts per turn ("had a long day at work"). Together with the
-wishes, the occasion, the drinks they had and the ones they said no to, they go into every later call
-(`Arthur._memory_notes`). Nothing is kept after the visit.
+**Memory:** Gemini itself remembers nothing between calls. The visit's memory lives in the code
+(`Visit` in `state_machine.py`) and goes into **every** call (S2, the S4 talk, S6, S7, jokes):
+up to two facts per guest turn from `understand.md` and from the S4 talk ("had a long day at work",
+"loves ginger"), plus the wishes, the occasion (in S3 taken by the rules), the drinks they had and the ones
+they said no to (`Arthur._memory_notes`), and the whole visit so far (`history_turns` = 40 lines).
+So S6 and S7 know what was said in S2 and S4. Each new fact is logged as a `memory` event.
+Nothing is kept after the visit.
 
 ## Which code files could the LLM replace?
 

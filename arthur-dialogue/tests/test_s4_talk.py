@@ -4,7 +4,7 @@ from dialogue import lines, menu
 from dialogue.llm import build_prompt
 from dialogue.moods import Mood
 from tests.helpers import make
-from tests.test_llm_states import RecordingLLM, run_visit
+from tests.test_llm_states import RecordingLLM, run_visit, u
 
 
 class TalkLLM(RecordingLLM):
@@ -293,3 +293,36 @@ def test_missing_question_after_a_recommendation_is_added():
     assert any(t.startswith("I can recommend the Mojito for a night like this.") and t.endswith(lines.WANT_ONE)
                for t in robot.said)
     assert drinks(log, "served:") == ["Mojito"]
+
+
+# ------------------------------------------------------------------ memory over the whole visit (S1 -> S7)
+def test_facts_from_s2_and_the_s4_talk_reach_s6_and_s7():
+    llm = TalkLLM(understand=[u("small_talk", speech_sentiment="positive", remember=["just got promoted"])],
+                  talk=[dict(rec("Moscow Mule", "Ginger it is - I can recommend the Moscow Mule. Want one?"),
+                             remember=["loves ginger"]),
+                        {"action": "serve", "drink": "Moscow Mule", "say": "Coming right up."}])
+    arthur, robot, log = run_visit(llm, ["Great, I just got promoted!", "Something with ginger, I love ginger",
+                                         "Yes", "No thanks", "No."])
+    after = [r for r in llm.rephrased if r["guide"] in ("S6", "S7")] + llm.asked[2:]
+    assert after and any(r["guide"] == "S7" for r in llm.rephrased)
+    for r in after:                                       # every LLM call after the S4 talk knows S2 and S4
+        assert "just got promoted" in r["memory"] and "loves ginger" in r["memory"], r.get("guide")
+        assert "already had: Moscow Mule" in r["memory"]
+    s7 = [r for r in llm.rephrased if r["guide"] == "S7"][-1]
+    said = [t["text"] for t in s7["history"]]
+    assert "Great, I just got promoted!" in said                         # the whole visit, not the last 12 lines
+    assert any("I can recommend the Moscow Mule" in t for t in said)
+    assert [e["value"] for e in log.kinds("memory")] == ["just got promoted", "loves ginger"]
+
+
+def test_occasion_said_with_a_direct_order_in_s3_is_kept():
+    llm = TalkLLM()
+    arthur, robot, log = run_visit(llm, ["Fine.", "A Mojito, it's my birthday!", "No."])
+    assert any("is celebrating" in r["memory"] for r in llm.rephrased if r["guide"] in ("S6", "S7"))
+
+
+def test_prompt_gets_the_whole_history():
+    turns = [{"role": "customer" if i % 2 else "arthur", "text": f"line {i}"} for i in range(30)]
+    prompt, _, _ = build_prompt({"task": "rephrase", "state": "S7", "mood": "neutral", "seed": "Bye now, friend.",
+                                 "history": turns})
+    assert "line 0" in prompt and "line 29" in prompt
