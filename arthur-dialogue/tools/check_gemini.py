@@ -36,8 +36,8 @@ def main(argv=None):
         print("No GEMINI_API_KEY in arthur-dialogue/.env")
         return 1
     print(f"Key: {key[:4]}...{key[-4:]} ({len(key)} characters)")
-    models = args.models or [os.environ.get("GEMINI_MODEL") or DEFAULT_MODEL,
-                             os.environ.get("GEMINI_BACKUP_MODEL", BACKUP_MODEL)]
+    models = args.models or [os.environ.get("GEMINI_MODEL") or DEFAULT_MODEL] + \
+        [m.strip() for m in os.environ.get("GEMINI_BACKUP_MODEL", BACKUP_MODEL).split(",") if m.strip()]
     try:
         g = GeminiPhraser()
     except ImportError:

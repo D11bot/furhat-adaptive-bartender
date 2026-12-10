@@ -345,3 +345,10 @@ def test_passing_the_driving_test_is_not_driving():
     r = RuleNLU().understand("I just passed my driving test!", "S2")
     assert not r.driving and r.preferences.get("alcohol") is not False and r.sentiment == "positive"
     assert RuleNLU().understand("Yes, but I'm driving", "S4").driving
+
+
+def test_three_models_are_tried_in_order():
+    g, used = _phraser([_Err(503), _Err(503), '{"reply": "Hi!"}'])
+    g.models = ["lite", "lite31", "flash"]
+    assert g.rephrase({"state": "S2", "seed": "Hello there friend."})[0] == {"reply": "Hi!"}
+    assert used == ["lite", "lite31", "flash"]

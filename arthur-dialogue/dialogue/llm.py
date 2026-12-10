@@ -15,7 +15,8 @@ Setup:
     pip install google-genai
     put GEMINI_API_KEY=... into arthur-dialogue/.env (run_arthur.py reads it)
     optional: GEMINI_MODEL (default: gemini-3.5-flash-lite, the fastest), GEMINI_BACKUP_MODEL
-    (default: gemini-3.6-flash, used for 30 s when the main model is overloaded or out of quota),
+    (comma-separated, default: gemini-3.1-flash-lite,gemini-3.6-flash; used while the main model is
+    overloaded or out of quota - every model has its own free quota),
     GEMINI_THINKING (minimal/low/...)
 """
 import json
@@ -30,7 +31,8 @@ from .gestures import ARTHUR_LIBRARY
 
 PROMPTS = Path(__file__).resolve().parent.parent / "prompts"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
-BACKUP_MODEL = "gemini-3.6-flash"      # own quota; free tier only ~5 requests/min, so it is the backup
+# Backups, each with its own free quota (Dec 2026): 3.1 Flash-Lite 15/min + 500/day, 3.6 Flash only 5/min + 20/day
+BACKUP_MODEL = "gemini-3.1-flash-lite,gemini-3.6-flash"
 GUIDES = {"S2": "S2_checkin", "S4": "S4_recommend", "S6": "S6_checkback", "S7": "S7_farewell",
           "turn_taking": "turn_taking"}
 
@@ -145,8 +147,8 @@ class GeminiPhraser:
         except Exception:        # older google-genai
             self.client = genai.Client(api_key=key)
         self.model = model or os.environ.get("GEMINI_MODEL") or DEFAULT_MODEL
-        backup = os.environ.get("GEMINI_BACKUP_MODEL", BACKUP_MODEL)
-        self.models = [self.model] + ([backup] if backup and backup != self.model else [])
+        backups = [m.strip() for m in os.environ.get("GEMINI_BACKUP_MODEL", BACKUP_MODEL).split(",") if m.strip()]
+        self.models = [self.model] + [m for m in dict.fromkeys(backups) if m != self.model]
         self.thinking_override = os.environ.get("GEMINI_THINKING")
         self.no_thinking = set()             # models that refused the thinking setting
         self._cool: Dict[str, float] = {}    # model -> time until which it is skipped (503 / 429)
@@ -168,7 +170,7 @@ class GeminiPhraser:
         prompt, schema, _ = build_prompt(request)
         return prompt, schema
 
-    def _call(self, prompt: str, schema: dict, temperature: float = 0.9, _retry: bool = False) -> str:
+    def _call(self, prompt: str, schema: dict, temperature: float = 0.9, _retry: int = 0) -> str:
         model = self._model_now()
         config = {
             "system_instruction": PERSONA,
@@ -189,8 +191,8 @@ class GeminiPhraser:
                 wait = 3600.0 if "per day" in str(e) else 30.0 if code == 429 else 5.0   # daily quota: skip it
                 self._cool[model] = time.monotonic() + wait
                 other = self._model_now()
-                if other != model and time.monotonic() - t0 < 1.2 and not _retry:
-                    return self._call(prompt, schema, temperature, _retry=True)   # still time: ask the other one
+                if other != model and time.monotonic() - t0 < 1.2 and _retry < len(self.models) - 1:
+                    return self._call(prompt, schema, temperature, _retry=_retry + 1)   # still time: ask the next
             elif "think" in str(e).lower():
                 self.no_thinking.add(model)
             raise
