@@ -17,6 +17,8 @@ class FakeFurhat:
     def __init__(self):
         self.received = []
         self.end_watch = False          # True: the S0 voice-watch listen ends (as after 30 s without speech)
+        self.deaf = False               # True: dialogue listens end without speech (cause silence_timeout)
+        self.stream_end = True          # False: no response.speak.end after an audio stream (stuck stream)
         self.loop = asyncio.new_event_loop()
         self.ready = threading.Event()
         threading.Thread(target=self._run, daemon=True).start()
@@ -37,9 +39,15 @@ class FakeFurhat:
                                               "language": "en-US", "request_id": rid}))
                 elif t == "request.speak.text":
                     await ws.send(json.dumps({"type": "response.speak.end", "request_id": rid}))
+                elif t == "request.speak.audio.end" and self.stream_end:
+                    await ws.send(json.dumps({"type": "response.speak.end"}))
                 elif t == "request.listen.start" and self.end_watch and ev.get("no_speech_timeout") == 30.0:
                     await asyncio.sleep(0.05)
                     await ws.send(json.dumps({"type": "response.listen.end", "request_id": rid}))
+                elif t == "request.listen.start" and self.deaf:
+                    await asyncio.sleep(0.05)
+                    await ws.send(json.dumps({"type": "response.listen.end", "cause": "silence_timeout",
+                                              "request_id": rid}))
                 elif t == "request.listen.start":
                     await ws.send(json.dumps({"type": "response.hear.start"}))
                     await asyncio.sleep(0.05)
@@ -129,4 +137,48 @@ def test_whistle_streams_pcm_and_rounds_the_mouth(fake):
     assert any(e["type"] == "request.attend.location" and e["x"] == 0.8 for e in evs)
     assert any(e["type"] == "request.speak.stop" for e in evs)
     assert any(e["type"] == "request.face.params" and e["params"].get("MOUTH_PUCKER") == 0.0 for e in evs)
+    robot.close()
+
+
+def test_open_whistle_is_closed_before_arthur_speaks_or_listens(fake):
+    """2026-12-10: after the first whistle Furhat heard nothing for the rest of the visit. If Furhat does not report
+    the stream as finished, Arthur stops it before his next line / listen, so Furhat is not left 'speaking'."""
+    from dialogue import sounds
+    robot = FurhatRobot("127.0.0.1", out=lambda _msg: None)
+    name, pcm, secs = sounds.whistle(__import__("random").Random(2))
+    fake.stream_end = False
+    try:
+        n0 = len(fake.received)
+        assert robot.play_sound(pcm, sounds.RATE, name) is True
+        time.sleep(0.2)
+        assert robot.listen(5.0) == "a sparkling water please"
+        types = [e["type"] for e in fake.received[n0:]]
+        assert types.index("request.speak.stop") < types.index("request.listen.start")
+    finally:
+        fake.stream_end = True
+    n1 = len(fake.received)                              # Furhat says the tune is over: nothing to stop
+    assert robot.play_sound(pcm, sounds.RATE, name) is True
+    time.sleep(0.2)
+    robot.say("Hello again.")
+    assert "request.speak.stop" not in [e["type"] for e in fake.received[n1:]]
+    robot.close()
+
+
+def test_listen_keeps_furhats_cause_and_warns_when_nothing_is_heard(fake):
+    said = []
+    robot = FurhatRobot("127.0.0.1", out=said.append)
+    fake.deaf = True
+    try:
+        n0 = len(fake.received)
+        for _ in range(3):
+            assert robot.listen(2.0) == ""
+        assert robot.last_listen["cause"] == "silence_timeout" and robot.last_listen["voice"] is False
+        assert robot.last_listen_had_voice is False
+        assert any("heard no voice in 3 listens" in m for m in said)
+        time.sleep(0.2)
+        assert "request.listen.config" in [e["type"] for e in fake.received[n0:]]   # audio reset once
+    finally:
+        fake.deaf = False
+    assert robot.listen(2.0) == "a sparkling water please"
+    assert robot.last_listen["voice"] is True and robot._deaf == 0
     robot.close()

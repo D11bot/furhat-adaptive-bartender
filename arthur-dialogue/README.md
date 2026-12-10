@@ -30,7 +30,7 @@ Not yet: name handling, "neutral face looks surprised" reaction.
 
 ```bash
 pip install -r requirements.txt -r ../arthur-expression/live/requirements.txt
-python -m pytest -q                                    # 227 tests, no camera / robot / key needed
+python -m pytest -q                                    # 230 tests, no camera / robot / key needed
 python run_arthur.py --simulate                        # console, face from the keyboard
 python run_arthur.py --simulate --camera 0             # console + Dan's webcam tracker
 python run_arthur.py --furhat 127.0.0.1 --camera 0     # virtual Furhat (Realtime API on) + webcam window + always-on-top subtitle window (--no-preview / --no-subtitles); --ssml for mood speech rate
@@ -39,6 +39,12 @@ python run_arthur.py --simulate --llm off                # without Gemini (defau
 python run_arthur.py --furhat 127.0.0.1 --no-whistle    # S0 without the whistle (--idle-every 10 = calmer idle)
 python -m dialogue.sounds                              # writes the three whistle tunes as WAV files to listen to
 ```
+
+**Arthur does not hear you?** Each `silence` event in `logs/<session>.jsonl` carries Furhat's reason (`cause`:
+`silence_timeout` = no voice reached Furhat, `failure` = speech recognition failed, `robot_speak` = Furhat thought it
+was speaking). After three listens without any voice the terminal says so and Arthur resets Furhat's audio once.
+Then check the microphone in the Windows sound settings and in the Furhat web interface. The S0 whistle is closed
+before every line and listen, and Furhat does not listen while it plays (`--no-whistle` to rule it out).
 
 Model files for the webcam: `face_detection_yunet_2023mar.onnx` and `enet_b0_8_best_afew.onnx` in
 `../arthur-expression/live/models/` (or pass `--yunet` / `--hse`). They are git-ignored.

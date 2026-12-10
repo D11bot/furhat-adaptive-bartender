@@ -189,6 +189,7 @@ class Arthur:
         next_idle = start + min(2.0, self._idle_interval())
         next_whistle = start + cfg.whistle_first_s
         whistling_until = mute_until = -1e9
+        watch_paused = False
         face_since = None
         last_prompt = -1e9
         prompts = 0
@@ -232,10 +233,15 @@ class Arthur:
                         next_whistle = max(next_whistle, self.clock() + cfg.whistle_every_s)
 
                 if cfg.whistle and now >= next_whistle and not reading.has_face and now - last_prompt >= 5.0:
+                    self.robot.stop_voice_watch()          # no listening while his own speaker plays (Furhat)
+                    watch_paused = True
                     secs = self._whistle()
                     whistling_until = now + secs
                     mute_until = whistling_until + cfg.whistle_mute_s
                     next_whistle = now + secs + self._interval(cfg.whistle_every_s, cfg.whistle_jitter_s)
+                if watch_paused and now >= mute_until:
+                    self.robot.start_voice_watch()         # the tune is over: listen for guests again
+                    watch_paused = False
 
                 if now >= next_idle:
                     self._idle_action(gesture_ok=now >= whistling_until)
@@ -1372,7 +1378,7 @@ class Arthur:
             self._check_left()
             if quiet and not text.strip():
                 voiced = getattr(self.robot, "last_listen_had_voice", False)
-                self.log.log_event("reaction", "murmur" if voiced else "silence", state=state)
+                self.log.log_event("reaction", "murmur" if voiced else "silence", state=state, **self._listen_info())
                 return NLU(text="", intent="laugh" if voiced else "silence")
             if quiet and laugh_only(text):
                 self.log.log_event("hear", text, state=state)
@@ -1385,9 +1391,9 @@ class Arthur:
                     murmurs += 1            # they were talking but no words came through: don't interrupt
                     self.log.log_event("murmur", murmurs, state=state)
                     continue
-                self._note("guest", "(silence)")
+                self._note("guest", "(nothing heard)")
                 silences += 1
-                self.log.log_event("silence", silences, state=state)
+                self.log.log_event("silence", silences, state=state, **self._listen_info())
                 if silences == 1:
                     self._say_line(self._silence_line(lines.SILENCE_1, state))
                     continue
@@ -1483,6 +1489,11 @@ class Arthur:
 
     def _listen(self, timeout: float) -> str:
         return self.robot.listen(timeout, end_speech_s=self.cfg.end_speech_s) or ""
+
+    def _listen_info(self) -> dict:
+        """Why Furhat's last listen ended (cause, seconds), for the silence events in the log."""
+        info = getattr(self.robot, "last_listen", None)
+        return {k: info[k] for k in ("cause", "secs") if k in info} if isinstance(info, dict) else {}
 
     def _silence_line(self, bank: dict, state: str) -> str:
         line = bank.get(state, bank["default"])

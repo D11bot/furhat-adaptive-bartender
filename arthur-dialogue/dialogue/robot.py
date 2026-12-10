@@ -93,28 +93,36 @@ class FurhatRobot:
         self.client = FurhatClient(host, auth_key)
         self.client.connect()
         self.voice_status = self._set_voice(voice, language, gender, out)
+        self.language = language
         self.client.request_listen_config(languages=[language])
         self._voice = threading.Event()
         self.last_listen_had_voice = False
+        self.last_listen = {}          # how the last dialogue listen ended (cause, seconds, voice): for the log
+        self._deaf = 0                 # dialogue listens in a row in which Furhat heard no voice at all
         self._watching = False
+        self._watch_task = None
         self.ssml = ssml   # only switch on for voices that support SSML (e.g. Polly / Azure)
+        self.out = out
         self._sound_warned = False
+        self._sound_open = False       # a whistle Furhat has not reported as finished (response.speak.end)
         self._pucker_reset = None
 
         async def on_hear_start(_ev):
             self._voice.set()
 
         async def on_listen_end(_ev):
-            # Keep the microphone open while waiting in S0. This handler runs ON the client's event loop, so it
-            # awaits the request directly: _run_coroutine (future.result()) here would block that loop, and every
-            # later say / gesture would hang - Arthur froze in S0 after the first listen ended (30 s of silence).
+            # Keep the microphone open while waiting in S0. This handler runs ON the client's event loop: it must
+            # not wait there (a blocking call froze Arthur in S0, a sleep holds up every other event), so the
+            # restart runs as its own task.
             if self._watching:
-                await asyncio.sleep(0.5)       # no tight loop if Furhat ends the listen at once (robot speaking)
-                if self._watching:
-                    await self.client.async_client.request_listen_start(**self._WATCH)
+                self._watch_task = asyncio.ensure_future(self._restart_watch())
+
+        async def on_speak_end(_ev):
+            self._sound_open = False   # Furhat finished playing: nothing left open that could keep it "speaking"
 
         self.client.async_client.add_handler(Events.response_hear_start, on_hear_start)
         self.client.async_client.add_handler(Events.response_listen_end, on_listen_end)
+        self.client.async_client.add_handler(Events.response_speak_end, on_speak_end)
 
     def _set_voice(self, voice: Optional[str], language: str, gender: Optional[str],
                    out: Callable[[str], None]) -> Optional[dict]:
@@ -150,7 +158,16 @@ class FurhatRobot:
         """Start the watch from the dialogue thread (never from an event handler, see on_listen_end)."""
         self.client._run_coroutine(self.client.async_client.request_listen_start(**self._WATCH))
 
+    async def _restart_watch(self):
+        await asyncio.sleep(0.5)       # no tight loop if Furhat ends the listen at once
+        if self._watching:
+            try:
+                await self.client.async_client.request_listen_start(**self._WATCH)
+            except Exception:
+                pass
+
     def say(self, text: str, rate: float = 1.0) -> None:
+        self._close_sound()
         if self.ssml and abs(rate - 1.0) > 1e-6:
             text = f'<prosody rate="{int(rate * 100)}%">{text}</prosody>'
         self.client.request_speak_text(text, wait=True, abort=True)
@@ -193,26 +210,39 @@ class FurhatRobot:
             await ac.request_face_params({k: 0.0 for k in self.PUCKER})
 
         try:
+            self._sound_open = True
             self.client._run_coroutine(stream())
             self._pucker_reset = asyncio.run_coroutine_threadsafe(relax(), self.client._loop)
             return True
         except Exception as e:
+            self._sound_open = False
             if not self._sound_warned:
                 self._sound_warned = True
-                print(f"  [Furhat cannot play the whistle ({e}); Arthur waits without it]")
+                self.out(f"  [Furhat cannot play the whistle ({e}); Arthur waits without it]")
             return False
 
     def stop_sound(self) -> None:
         """A guest arrived: stop the tune and relax the mouth."""
+        self._close_sound(force=True)
+
+    def _close_sound(self, force: bool = False) -> None:
+        """Close a whistle Furhat has not reported as finished. An open audio stream can leave Furhat "speaking",
+        and while it speaks it does not hear the guest (2026-12-10: after the first whistle every listen was silent).
+        Runs before every line, listen and watch restart; does nothing once response.speak.end came."""
+        if not (self._sound_open or force):
+            return
+        self._sound_open = False
         try:
             if self._pucker_reset is not None:
                 self._pucker_reset.cancel()
+                self._pucker_reset = None
             self.client.request_speak_stop()
             self.client._run_coroutine(self.client.async_client.request_face_params({k: 0.0 for k in self.PUCKER}))
         except Exception:
             pass
 
     def start_voice_watch(self) -> None:
+        self._close_sound()
         self._voice.clear()
         self._watching = True
         self._listen_async()
@@ -229,12 +259,48 @@ class FurhatRobot:
 
     def listen(self, timeout_s: float, end_speech_s: Optional[float] = None) -> str:
         """One utterance. last_listen_had_voice tells the dialogue whether someone was talking even if no words
-        came back, so Arthur does not say 'still with me?' into the middle of a sentence."""
+        came back, so Arthur does not say 'still with me?' into the middle of a sentence. last_listen keeps why the
+        listen ended (Furhat's cause: silence_timeout, speech_end, robot_speak, failure, ...) for the log."""
+        self._close_sound()
         self._voice.clear()
-        text = self.client.request_listen_start(no_speech_timeout=timeout_s,
-                                                end_speech_timeout=end_speech_s or 1.6) or ""
-        self.last_listen_had_voice = self._voice.is_set() or bool(text.strip())
+        ev = self._Events
+        req = {"type": ev.request_listen_start, "partial": False, "concat": True, "stop_no_speech": True,
+               "stop_robot_start": True, "stop_user_end": True, "resume_robot_end": False,
+               "no_speech_timeout": timeout_s, "end_speech_timeout": end_speech_s or 1.6}
+        t0 = time.monotonic()
+        try:   # like client.request_listen_start, but it keeps the whole answer (the cause), not only the text
+            res = self.client._run_coroutine(self.client.async_client.send_event_and_wait(
+                req, return_type=[ev.response_hear_end, ev.response_listen_end],
+                timeout=max(30.0, timeout_s + 20.0))) or {}
+        except Exception as e:         # no answer from Furhat in time: treat it as silence, never crash the visit
+            res = {"cause": f"no reply from Furhat ({type(e).__name__})"}
+        text = str(res.get("text") or "").strip()
+        voice = self._voice.is_set() or bool(text)
+        self.last_listen_had_voice = voice
+        cause = res.get("cause") or ("speech" if text else "speech_not_recognised" if voice else "unknown")
+        self.last_listen = {"cause": cause, "secs": round(time.monotonic() - t0, 1), "voice": voice}
+        self._check_hearing(voice, cause)
         return text
+
+    def _check_hearing(self, voice: bool, cause: str) -> None:
+        """Say so in the terminal when Furhat hears nothing at all, and reset its audio once."""
+        if voice:
+            self._deaf = 0
+            return
+        self._deaf += 1
+        if cause == "failure":
+            self.out("  [Furhat: speech recognition failed - check the internet connection and the recognizer "
+                     "in the Furhat web interface]")
+        if self._deaf == 3:
+            self.out(f"  [Furhat heard no voice in 3 listens in a row (last: {cause}). Check that the right microphone "
+                     "is selected and not muted (Windows sound settings, Furhat web interface). Resetting Furhat's "
+                     "audio and listening again.]")
+            try:
+                self.client.request_speak_stop()
+                self.client._run_coroutine(self.client.async_client.request_listen_stop())
+                self.client.request_listen_config(languages=[self.language])
+            except Exception:
+                pass
 
     def close(self):
         self.client.disconnect()

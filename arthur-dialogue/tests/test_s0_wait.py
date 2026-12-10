@@ -139,3 +139,17 @@ def test_voice_heard_before_s0_does_not_trigger_a_prompt():
                     clock=clock, sleep=clock.sleep)
     arthur.s0_wait(until=5)
     assert not arthur.log.kinds("voice_no_face")
+
+
+def test_microphone_watch_is_off_while_he_whistles():
+    """Furhat must not listen while its own speaker plays the tune; the watch comes back right after."""
+    calls = []
+    arthur, robot, log, clock = make([(0, "no_face")])
+    robot.stop_voice_watch = lambda: calls.append(("stop", clock()))
+    robot.start_voice_watch = lambda: calls.append(("start", clock()))
+    arthur.s0_wait(until=20.0)
+    tune = log.kinds("whistle")[0]
+    stop = next(t for k, t in calls if k == "stop" and t >= tune["t"] - 0.01)
+    start = next(t for k, t in calls if k == "start" and t > stop)
+    assert stop <= tune["t"] + 0.01
+    assert tune["t"] + tune["seconds"] <= start <= tune["t"] + tune["seconds"] + 2.0
