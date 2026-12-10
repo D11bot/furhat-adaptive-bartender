@@ -2,8 +2,9 @@
 
 The file also holds Julian's house picks per category (beer -> Franziskaner Weissbier, liquor -> Hennessy,
 cocktail -> Mojito, vodka -> Moscow Mule, ...), the drinks the script uses for special moments (roles) and the
-three drinks per mood for "what do you have?". Recommendation stays rule-based so the study is reproducible;
-the LLM only explains and words it.
+three drinks per mood for "what do you have?" and the kinds of drinks that fit each mood (mood_categories).
+With Gemini, S4 lets the LLM pick from a list this code filters first (see Arthur._s4_lists); recommend()
+below is the offline / fallback choice.
 """
 import json
 import re
@@ -30,7 +31,7 @@ class Drink:
     @property
     def serve_note(self) -> str:
         """Short phrase for spoken lists: the first part of the description, lower case."""
-        first = re.split(r"[.]", self.what, maxsplit=1)[0]
+        first = re.split(r"(?<![A-Z])\.(?:\s|$)", self.what, maxsplit=1)[0]   # "Hennessy V.S. cognac" stays whole
         return first[0].lower() + first[1:] if first else ""
 
     @property
@@ -63,6 +64,25 @@ def _load(path: Path = DATA):
 
 
 MENU, HOUSE, CATEGORY_WORDS, ROLES, THREE = _load()
+
+
+def _load_mood_fit(path: Path = DATA) -> Dict[str, Dict[str, List[str]]]:
+    """mood -> {"prefer": [categories, best first], "avoid": [categories]} for the LLM recommendation (S4)."""
+    raw = json.loads(path.read_text(encoding="utf-8")).get("mood_categories", {})
+    fit = {m: {"prefer": list(v.get("prefer", [])), "avoid": list(v.get("avoid", []))}
+           for m, v in raw.items() if not m.startswith("_")}
+    known = {d.category for d in MENU.values()}
+    unknown = sorted({c for v in fit.values() for c in v["prefer"] + v["avoid"] if c not in known})
+    if unknown:
+        raise ValueError(f"{path.name}: unknown categories in mood_categories {unknown}")
+    return fit
+
+
+MOOD_FIT = _load_mood_fit()
+
+
+def mood_fit(mood: Optional[Mood]) -> Dict[str, List[str]]:
+    return MOOD_FIT.get((mood or Mood.NEUTRAL).value, {"prefer": [], "avoid": []})
 
 # Missing drinks have suggested alternatives, not equivalent recipes. The dialogue must
 # disclose the difference and ask before serving. Categories use their house picks.

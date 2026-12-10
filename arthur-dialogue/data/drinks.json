@@ -57,6 +57,15 @@
     "angry": ["Water", "Virgin Mojito", "Sprite"]
   },
 
+  "mood_categories": {
+    "_comment": "S4 (LLM): the kinds of drinks the bartender prefers for each mood, best first, and the ones he rather avoids. The guest's own wishes always win. Categories: spritz, cocktail, longdrink, beer, whiskey, liquor, softdrink, mocktail.",
+    "happy":    {"prefer": ["spritz", "cocktail", "beer"], "avoid": []},
+    "neutral":  {"prefer": ["beer", "cocktail", "longdrink"], "avoid": []},
+    "surprise": {"prefer": ["cocktail", "longdrink", "liquor"], "avoid": []},
+    "sad":      {"prefer": ["beer", "whiskey", "liquor"], "avoid": ["cocktail", "spritz", "longdrink"]},
+    "angry":    {"prefer": ["beer", "softdrink", "mocktail"], "avoid": ["liquor", "whiskey", "cocktail"]}
+  },
+
   "drinks": [
     {"name": "Aperol Spritz", "category": "spritz", "alcohol": true,
      "description": "Aperol, prosecco and a splash of soda with an orange slice. Bitter-sweet and bubbly",

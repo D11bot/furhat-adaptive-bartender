@@ -14,13 +14,13 @@ goes into his `SessionTrajectory`, and every dialogue event is written there too
 | S0 Wait | idle expression every ~20 s, voice-without-face prompt, face → S1 |
 | S1 Greeting | mood-based greeting (joke / casual / calm / short), transparency line, angry skips to S3 |
 | S2 Check-in | the customer's words decide (max. 2 turns), face–words conflict → "Brave face, or good riddance?" |
-| S3 Order / S4 Recommend | menu drinks, closest match, "what do you have?", preferences, mood + profile recommendation, decline twice |
+| S3 Order / S4 Recommend | S3 without LLM: a drink from the menu is poured at once. Everything else (a kind of drink, a drink we don't have, wishes, "what do you have?", "surprise me") goes to the S4 talk: Gemini leads it over several turns and picks the drink from the list the code filtered (mood fit from `data/drinks.json` `mood_categories`), "I can recommend the X", ingredients only when asked. Offline / fallback: scripted rules (closest match, mood + profile recommendation, decline twice) |
 | S5 Serve | mood lines + gestures, joke slot (Thompson-sampling bandit, reward = smile within 5 s) |
 | S6 Check-back | upsell only on a positive signal, water for sad, "anything else?" for angry |
 | S7 Farewell | mood goodbye, "you look lighter" if the mood improved, logs `script_complete` |
 | Global handlers | silence, unclear speech, off-topic (offscript / redirected / forced), rude, safety (fixed text), goodbye, mood correction, driving |
 | Golden rules | max. two alcoholic suggestion turns, always a non-alcoholic option, driving → only non-alcoholic |
-| LLM | Gemini (default `gemini-3.5-flash-lite`) understands every turn and words S1, S2, S4, S6, S7 and the turn-taking question, with the drink facts and what the guest said this visit; S0, S3, S5 stay fixed. Instructions in `prompts/` (see `prompts/README.md`). Offline rules + scripted lines as fallback |
+| LLM | Gemini (default `gemini-3.5-flash-lite`) understands the turns in S2/S6, words S1, S2, S6, S7 and the turn-taking question, and runs the S4 talk (also the S6 upsell and "something else"), with the drink facts and what the guest said this visit; S0, S3, S5 stay fixed. Instructions in `prompts/` (see `prompts/README.md`). Offline rules + scripted lines as fallback |
 
 Drinks, house picks (beer → Franziskaner Weissbier, liquor → Hennessy, cocktail → Mojito, vodka → Moscow Mule) and mood roles live in `data/drinks.json` – edit that file, not the code.
 
@@ -30,7 +30,7 @@ Not yet: name handling, "neutral face looks surprised" reaction, joke slots outs
 
 ```bash
 pip install -r requirements.txt -r ../arthur-expression/live/requirements.txt
-python -m pytest -q                                    # 139 tests, no camera / robot / key needed
+python -m pytest -q                                    # 201 tests, no camera / robot / key needed
 python run_arthur.py --simulate                        # console, face from the keyboard
 python run_arthur.py --simulate --camera 0             # console + Dan's webcam tracker
 python run_arthur.py --furhat 127.0.0.1 --camera 0     # virtual Furhat (Realtime API on) + webcam window + always-on-top subtitle window (--no-preview / --no-subtitles); --ssml for mood speech rate

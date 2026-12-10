@@ -102,7 +102,7 @@ S2 = {
     "sad_talk": "That sounds really hard.",
     "sad_drink": "Something nice it is, then.",
     "sad_fine": "Glad to hear it. And if 'fine' needs a drink, I've got one.",
-    "sad_offer": "Let me get you something that helps a little - a {drink}? {what}.",
+    "sad_offer": "Let me get you something that helps a little - a {drink}?",   # what's in it: only if asked
     "conflict": "You're smiling, but that sounds rough. Brave face, or good riddance?",
     "conflict_brave": "Brave face it is. Let's at least get the drink right.",
     "conflict_riddance": "Good riddance, then! Let's celebrate the fresh start.",
@@ -131,7 +131,9 @@ SUGGEST_CALM = "I'd suggest a {drink} - {note}."
 PREFERENCE_MATCH = "{pref} - {drink} was made for you."
 REC_DEFAULT = "How about a {drink} - {note}?"
 NON_ALC_ADDON = " Or the {drink} if you'd rather skip the alcohol."
+NON_ALC_ADDON_PLAIN = " Or {drink} if you'd rather skip the alcohol."     # "Or just water ...", "Or a Sprite ..."
 WANT_ONE = "Want one?"
+S4_PLAIN = "I can recommend the {drink}."              # S4 talk: the LLM's pick was fine, its wording was not
 ACCEPT_PLAYFUL = "Great choice. Well, my choice, but you agreed."
 ACCEPT_CALM = "Coming right up."
 DECLINE_ALT = "No problem. How about a {drink}?"
@@ -140,10 +142,10 @@ WHATS_IN = "{what}."
 HOUSE_PICK = "For a {category}, I'd go with the {drink} - {note}."
 NO_ALC_VERSION = "Without alcohol? Then the {drink} - {note}. Want that instead?"
 NO_ALC_SWITCH = "Then let's make it the {drink} - {note}, no alcohol."
-REPLACE = "Sorry it's not your thing. Let me fix that - how about the {drink}? {what}."
+REPLACE = "Sorry it's not your thing. Let me fix that - how about the {drink}?"
 TRUST_ME = "Trust me on this one. Want to try it?"
 DRIVING = "Driving? Then {drink} is your co-pilot - zero alcohol."
-ANGRY_COLD = "Something cold - a {drink}? {what}."
+ANGRY_COLD = "Something cold - a {drink}?"
 
 # ---------------------------------------------------------------- S5 Serving
 SERVE = "Here you go, sir."          # Julian: S5 is hard-coded, no LLM

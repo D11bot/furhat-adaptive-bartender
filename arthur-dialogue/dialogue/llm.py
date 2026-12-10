@@ -4,8 +4,9 @@ The instructions live in ../prompts/*.md (edit those, not this file):
   persona.md     system instruction for every call (Arthur's role, golden rules)
   greeting.md    S1 greeting
   understand.md  classify every customer turn (JSON contract) + memory facts + "is the sentence complete?"
-  say.md         word a scripted line; the state guide (S2_checkin / S4_recommend / S6_checkback /
-                 S7_farewell / turn_taking .md) and the drink facts from data/drinks.json are added
+  say.md         word a scripted line; the state guide (S2_checkin / S6_checkback / S7_farewell /
+                 turn_taking .md) and the drink facts from data/drinks.json are added
+  S4_recommend.md  S4: the LLM runs the recommendation talk and picks the drink from a list the code filtered
   joke.md        joke slot after serving (only with --llm-jokes)
 
 Every call has a hard timeout (3 s). Invalid JSON, a gesture outside the library, a missing question or
@@ -33,8 +34,8 @@ PROMPTS = Path(__file__).resolve().parent.parent / "prompts"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 # Backups, each with its own free quota (Dec 2026): 3.1 Flash-Lite 15/min + 500/day, 3.6 Flash only 5/min + 20/day
 BACKUP_MODEL = "gemini-3.1-flash-lite,gemini-3.6-flash"
-GUIDES = {"S2": "S2_checkin", "S4": "S4_recommend", "S6": "S6_checkback", "S7": "S7_farewell",
-          "turn_taking": "turn_taking"}
+GUIDES = {"S2": "S2_checkin", "S6": "S6_checkback", "S7": "S7_farewell", "turn_taking": "turn_taking"}
+S4_ACTIONS = ("recommend", "explain", "serve", "ask", "options", "off_topic", "nothing")
 
 
 def load_prompt(name: str) -> str:
@@ -86,6 +87,13 @@ UNDERSTAND_SCHEMA = {
 }
 REPHRASE_SCHEMA = {"type": "object", "properties": {"reply": {"type": "string"}}, "required": ["reply"]}
 JOKE_SCHEMA = {"type": "object", "properties": {"joke": {"type": "string"}}, "required": ["joke"]}
+RECOMMEND_SCHEMA = {
+    "type": "object",
+    "properties": {"action": {"type": "string", "enum": list(S4_ACTIONS)}, "drink": {"type": "string"},
+                   "say": {"type": "string"}, "remember": {"type": "array", "items": {"type": "string"}},
+                   "no_alcohol": {"type": "boolean"}},
+    "required": ["action", "say"],
+}
 
 
 def _history(turns, n: int = 12) -> str:
@@ -124,6 +132,13 @@ def build_prompt(request: dict) -> Tuple[str, dict, float]:
                     guide=load_prompt(guide) if guide else "",
                     facts=" ".join(request.get("facts") or []) or "(none needed)",
                     seed=request.get("seed")), REPHRASE_SCHEMA, 0.9
+    if task == "recommend":
+        return fill(load_prompt("S4_recommend"), situation=request.get("situation") or "-",
+                    mood=request.get("mood") or "unknown", mood_fit=request.get("mood_fit") or "",
+                    memory=_memory(request.get("memory")), history=_history(request.get("history")),
+                    pending=request.get("pending") or "none", guest=request.get("guest") or "",
+                    drinks="\n".join(request.get("drinks") or []), house=request.get("house") or "-",
+                    notes="\n".join(request.get("notes") or [])), RECOMMEND_SCHEMA, 0.7
     if task == "joke":
         return fill(load_prompt("joke"), style=request.get("style"), style_hint=JOKE_HINT.get(request.get("style"), ""),
                     mood=request.get("mood"), drink=request.get("drink") or "-", memory=_memory(request.get("memory")),
@@ -223,6 +238,9 @@ class GeminiPhraser:
 
     def rephrase(self, request: dict, timeout_s: float = 3.0) -> Tuple[Optional[dict], str]:
         return self.phrase(dict(request, task="rephrase"), timeout_s)
+
+    def recommend(self, request: dict, timeout_s: float = 3.0) -> Tuple[Optional[dict], str]:
+        return self.phrase(dict(request, task="recommend"), timeout_s)
 
     def joke(self, request: dict, timeout_s: float = 3.0) -> Tuple[Optional[dict], str]:
         return self.phrase(dict(request, task="joke"), timeout_s)

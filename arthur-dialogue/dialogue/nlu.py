@@ -43,7 +43,8 @@ SAFETY = r"suicid|kill myself|end it all|end my life|self[- ]?harm|hurt(ing)? my
          r"don'?t want to (live|be alive|be here anymore)|no reason to live"
 RUDE = r"\b(idiot|stupid|dumb|useless|shut up|screw you|hate you|moron|piece of (junk|crap|shit)|f+u+c+k|fuck|bitch|" \
        r"bastard|asshole)\b"
-GOODBYE = r"\b(bye|goodbye|good night|see you|see ya|gotta go|got to go|have to go|i'?m leaving|i'?m off|cheers,? bye)\b"
+GOODBYE = r"\b(bye|goodbye|good night|see you|see ya|gotta go|got to go|have to go|i'?m leaving|cheers,? bye|" \
+          r"i'?m off(?!\s+(the\s+)?(alcohol|booze|drink|drinking|beer|wine|work|duty)))\b"   # "I'm off work" stays
 CORRECT = r"\bi'?m not (sad|angry|upset|mad|grumpy|happy|surprised|down)\b|\bi am not (sad|angry|upset|mad|happy)\b"
 DRIVING = r"\b(driv(e|ing)|my car|designated driver)\b"
 NOT_DRIVING = r"driv(ing|er'?s) (test|lesson|exam|licen[cs]e|school|instructor)|passed my driv"
@@ -142,7 +143,8 @@ def preferences(t: str) -> Dict[str, object]:
         p["taste"] = taste
     if avoid:
         p["avoid"] = list(dict.fromkeys(avoid))
-    if _has(r"no alcohol|non[- ]?alcoholic|alcohol[- ]free|without alcohol|virgin|\bsober\b|zero|mocktail", t):
+    if _has(r"no alcohol|non[- ]?alcoholic|alcohol[- ]free|without alcohol|virgin|\bsober\b|zero|mocktail|"
+            r"\boff (the )?(alcohol|booze|drinking)|not drinking|don'?t drink|no booze", t):
         p["alcohol"] = False
     elif _has(r"\b(alcohol|boozy|something strong|with a kick)\b", t):
         p["alcohol"] = True

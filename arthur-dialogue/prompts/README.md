@@ -9,21 +9,32 @@ comment at the top of each file; that comment is not sent to Gemini).
 |---|---|---|
 | `persona.md` | every call (system instruction) | Arthur's role as a bartender, golden rules, allowed gestures |
 | `greeting.md` | S1 | mood-based greeting from the seed welcome + question |
-| `understand.md` | every guest turn (S2-S7) | intent, drink / category, wishes (taste / avoid / alcohol), "is the sentence complete?", facts to remember |
-| `say.md` | S1, S2, S4, S6, S7 + turn-taking | words a scripted line; gets the memory, the last 12 turns, the drink facts from `data/drinks.json` and one state guide: |
+| `understand.md` | guest turns in S2 and S6 (S3: rules only; the S4 talk reads the turn itself) | intent, drink / category, wishes (taste / avoid / alcohol), "is the sentence complete?", facts to remember |
+| `say.md` | S1, S2, S6, S7 + turn-taking | words a scripted line; gets the memory, the last 12 turns, the drink facts from `data/drinks.json` and one state guide: |
 | `S2_checkin.md` | S2 | show you listened (one detail of what they said) |
-| `S4_recommend.md` | S4 (every recommendation, wherever it is offered) | explain why the drink fits and how it tastes, only from the facts |
 | `S6_checkback.md` | S6 | how is it / recommend again, never push |
 | `S7_farewell.md` | S7 | mood goodbye, may name one thing they told Arthur or the drink they had |
-| `turn_taking.md` | any state | "A Mojito... or still deciding?" after an unfinished sentence or "hmm" |
+| `turn_taking.md` | S2, S4 talk, S6 | "A Mojito... or still deciding?" after an unfinished sentence or "hmm" (S3: fixed line) |
+| `S4_recommend.md` | the S4 talk (own task, not `say.md`) | the LLM leads the recommendation over several turns and **picks the drink** from the menu list the code tagged: `[recommend]`, `[fits mood]` / `[not for this mood]`, `[only if they ask]`, `[not now]`. Says "I can recommend the X" without ingredients; explains only when asked. Returns an action: recommend / explain / serve / ask / options / off_topic / nothing |
 | `joke.md` | joke slot after serving, only with `--llm-jokes` | a fresh joke in the style the bandit picked |
 
-S0, S3 and S5 have no instruction file on purpose (Julian's plan: S0 and S3 fixed, S5 hard-coded
-"Here you go, sir."). The safety text is fixed too and never goes through the LLM.
+S0, S3 and S5 have no instruction file on purpose (Julian's plan: S0 fixed, S3 without LLM - a drink from
+the menu is poured at once, anything else goes to the S4 talk - and S5 hard-coded "Here you go, sir.").
+The safety text is fixed too and never goes through the LLM.
+
+**The S4 talk** (`Arthur._s4_llm`): the code decides when it starts and ends (S2/S3 order, sad check-in,
+S6 upsell, "something else", "another one") and which drinks the LLM may recommend or serve
+(`_s4_lists`: driving / "no alcohol", at most two alcoholic suggestions per visit, drinks they said no to or
+already had, their wishes, best mood fit first from `data/drinks.json` `mood_categories`). Every answer is
+checked (`_s4_check`): the drink must be allowed, "serve" only after a real yes or an order, no other drink
+names, a question at the end. Arthur adds the alcohol-free option himself. Any problem, or more than
+`s4_max_turns` (6) turns: the scripted rules (`menu.recommend`) take that turn. `llm_s4 = False` in
+`config.py` switches the talk off (rules only, e.g. for a comparison run).
 
 **What the code checks on every LLM answer** (else the scripted line is used and a `fallback` is logged):
 valid JSON within 3 s, the same drink names as the scripted line (S6/S7 may also name the drink the guest
-had), no other menu drinks, the question kept, not too long, gestures only from the library.
+had), no other menu drinks, the question kept, not too long, gestures only from the library. The S4 talk has
+its own checks (above).
 
 **Memory:** `understand.md` returns up to two facts per turn ("had a long day at work"). Together with the
 wishes, the occasion, the drinks they had and the ones they said no to, they go into every later call
@@ -34,9 +45,9 @@ wishes, the occasion, the drinks they had and the ones they said no to, they go 
 | File | Decision | Why |
 |---|---|---|
 | `humour.py` | **Partly.** The bandit stays, the jokes can come from the LLM (`--llm-jokes`, `joke.md`); the fixed jokes stay as default and fallback | The bandit learns which style makes guests smile (study metric) and needs fixed styles. LLM jokes are less predictable, so they are opt-in |
-| `lines.py` | **Stays as seed + fallback.** In S1/S2/S4/S6/S7 the LLM rewords it | Without it: no offline mode and nothing to say when Gemini is slow (> 3 s) |
-| `nlu.py` | **Replaced in normal use** by `understand.md`; the rules stay as fallback and as the safety / rude guard | The LLM can never talk Arthur out of the safety text |
-| `menu.py` + `data/drinks.json` | **Stays code.** The LLM only gets the facts to explain | The drink choice must follow the golden rules (alcohol limit, always an alcohol-free option) and the house picks |
+| `lines.py` | **Stays as seed + fallback.** In S1/S2/S6/S7 the LLM rewords it; in S4 the LLM writes its own lines | Without it: no offline mode and nothing to say when Gemini is slow (> 3 s) |
+| `nlu.py` | **Replaced in S2/S6** by `understand.md`; S3 and the S4 talk use the rules for safety / rude / goodbye / driving / "no" (the S4 LLM reads the rest itself) | The LLM can never talk Arthur out of the safety text, and a "no" is never a yes |
+| `menu.py` + `data/drinks.json` | **Partly (since 2026-12-10).** In S4 the LLM picks the drink, but only from the list the code filtered; `menu.recommend` is the fallback and the offline choice | The golden rules (alcohol limit, always an alcohol-free option) stay in code, so the LLM cannot break them |
 | `offscript.py` | **Stays** (the LLM gives the one-sentence answer) | Counts offscript / redirected / forced for the study |
 | `moods.py`, `gestures.py` | **Stay** | Which humour is allowed per mood is the design we evaluate; gestures must come from the library |
 | `state_machine.py` | **Stays** | Course rule: the state machine leads |

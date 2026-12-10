@@ -1,4 +1,5 @@
-"""Part 2: LLM per state (S1, S2, S4, S6, S7 + turn-taking), drink facts, memory, instruction files, jokes."""
+"""Part 2: LLM per state (S1, S2, S6, S7 + turn-taking), drink facts, memory, instruction files, jokes.
+The S4 talk (the LLM picks the drink) and S3 without LLM: test_s4_talk.py."""
 import os
 import re
 
@@ -72,51 +73,26 @@ def test_understand_prompt_has_julians_menu_by_category_and_memory():
 
 
 def test_state_guides_are_separate_files():
-    assert "S4 recommend" in load_prompt("S4_recommend")
+    assert "drink recommendation part" in load_prompt("S4_recommend")
     p, _, _ = build_prompt({"task": "rephrase", "state": "S7", "mood": "sad", "seed": "Take care."})
     assert "S7 farewell" in p and "Humour allowed: no" in p
 
 
 # ------------------------------------------------------------------ who speaks with the LLM
-def test_llm_words_lines_only_in_s1_s2_s4_s6_s7():
+def test_llm_words_lines_only_in_s1_s2_s6_s7():
     llm = RecordingLLM()
-    run_visit(llm, ["Fine.", "Mojito", "No."])
+    run_visit(llm, ["Fine.", "Something fruity", "Yes", "No."])
     stages = {r["guide"] for r in llm.rephrased}
-    assert "S3" not in stages and "S5" not in stages and "S0" not in stages
+    assert not stages & {"S0", "S3", "S4", "S5"}           # S4 lines come from the S4 talk (or stay scripted)
     assert {"S2", "S6"} <= stages
 
 
-def test_s4_recommendation_gets_drink_facts_and_memory():
+def test_s6_check_back_gets_the_drink_facts_and_memory():
     llm = RecordingLLM()
     arthur, robot, log = run_visit(llm, ["Fine.", "Something fruity, but not sweet", "Yes", "No."])
-    rec = next(r for r in llm.rephrased if r["guide"] == "S4")
+    rec = next(r for r in llm.rephrased if r["guide"] == "S6")
     assert rec["facts"] and all(":" in f for f in rec["facts"])
-    named = Arthur._names_in(rec["seed"])
-    assert all(any(f.startswith(n) for f in rec["facts"]) for n in named)
     assert "wants something fruity" in rec["memory"] and "does not want anything sweet" in rec["memory"]
-
-
-def test_llm_recommendation_is_used_when_valid():
-    def rephrase(req):
-        if req["guide"] == "S4":
-            names = sorted(Arthur._names_in(req["seed"]))
-            return {"reply": "Fruity, not sweet, that's the " + " - or the ".join(names) + ". Fancy one?"}, "ok"
-        return None, "timeout"
-    llm = RecordingLLM(rephrase=rephrase)
-    arthur, robot, log = run_visit(llm, ["Fine.", "Something fruity, but not sweet", "Yes", "No."])
-    assert any(t.startswith("Fruity, not sweet, that's the") for t in robot.said)
-    assert any(e["source"] == "llm" for e in log.kinds("say"))
-
-
-def test_turn_taking_question_goes_through_llm_even_in_s3():
-    def rephrase(req):
-        if req["guide"] == "turn_taking":
-            return {"reply": "Take your time - anything in mind yet?"}, "ok"
-        return None, "timeout"
-    llm = RecordingLLM(rephrase=rephrase)
-    arthur, robot, log = run_visit(llm, ["Fine.", "I'd like a", "", "A Mojito", "No."])
-    assert "Take your time - anything in mind yet?" in robot.said
-    assert log.kinds("incomplete")
 
 
 def test_farewell_may_mention_the_drink_they_had_but_no_new_one():
@@ -145,8 +121,7 @@ def test_drink_names_are_matched_longest_first():
 def test_facts_from_understanding_are_remembered_and_passed_on():
     llm = RecordingLLM(understand=[
         u("small_talk", speech_sentiment="positive", remember=["is celebrating a promotion"]),
-        u("order", drink="Mojito"),
-        u("decline")])
+        u("decline")])                                      # S3 has no LLM: "A Mojito" is read by the rules
     arthur, robot, log = run_visit(llm, ["Great, I just got promoted!", "A Mojito", "No."])
     assert "is celebrating a promotion" in arthur.visit.memory or "is celebrating a promotion" in llm.understood[-1]["memory"]
     assert any("is celebrating a promotion" in r["memory"] for r in llm.rephrased if r["guide"] in ("S6", "S7"))
@@ -162,7 +137,7 @@ def test_declined_drink_is_remembered_and_not_offered_again():
 
 # ------------------------------------------------------------------ understanding: new fields
 def test_llm_category_order_gets_the_house_pick():
-    llm = RecordingLLM(understand=[u("small_talk"), u("order_category", category="beer"), u("accept"), u("decline")])
+    llm = RecordingLLM(understand=[u("small_talk"), u("accept"), u("decline")])    # S3: rules find "beer"
     arthur, robot, log = run_visit(llm, ["Fine.", "Just a beer", "Yes", "No."])
     assert any("Franziskaner Weissbier" in t for t in robot.said)
 
@@ -171,7 +146,7 @@ def test_llm_avoid_and_complete_fields_are_used():
     arthur, robot, log, clock = make([(0, "neutral")])
     arthur.phraser = RecordingLLM(understand=[u("preference", preferences={"taste": ["fruity"], "avoid": ["sweet"]},
                                                 complete=False, remember=["drives home later", "x " * 20])])
-    nlu = arthur.understand("fruity but not sweet and", "S3", "?")
+    nlu = arthur.understand("fruity but not sweet and", "S2", "?")
     assert nlu.preferences["taste"] == ["fruity"] and nlu.preferences["avoid"] == ["sweet"]
     assert nlu.complete is False and nlu.remember == ["drives home later"]
 

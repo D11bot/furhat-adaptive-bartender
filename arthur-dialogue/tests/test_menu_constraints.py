@@ -155,7 +155,7 @@ def test_llm_cannot_erase_explicit_exclusions_or_no_alcohol():
     a, robot, log = arthur_at()
     a.cfg.llm_enabled = True
     a.phraser = RecordingLLM(understand=[u('preference', preferences={'taste': ['sweet'], 'alcohol': True})])
-    result = a.understand('Something fruity, but not sweet and without alcohol.', 'S3', '?')
+    result = a.understand('Something fruity, but not sweet and without alcohol.', 'S2', '?')
     assert result.preferences.get('alcohol') is False
     assert 'sweet' in result.preferences.get('avoid', [])
     assert 'sweet' not in result.preferences.get('taste', [])

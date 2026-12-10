@@ -98,14 +98,13 @@ def run_visit(llm, answers, label="neutral"):
 
 
 def test_llm_offtopic_answer_is_used_then_back_to_the_step():
-    llm = FakeLLM(understand=[
-        {"intent": "small_talk", "speech_sentiment": "neutral"},
+    llm = FakeLLM(understand=[                     # S2 (S3 has no LLM: its off-topic line is fixed, see test_s4_talk)
         {"intent": "off_topic", "speech_sentiment": "neutral", "offtopic_answer": "Canberra - I'm a bartender with hidden depths."},
-        {"intent": "order", "drink": "mojito", "speech_sentiment": "neutral"},
+        {"intent": "small_talk", "speech_sentiment": "neutral"},
         {"intent": "decline", "speech_sentiment": "neutral"}])
-    arthur, robot, log = run_visit(llm, ["Fine.", "What's the capital of Australia?", "Mojito", "No."])
+    arthur, robot, log = run_visit(llm, ["What's the capital of Australia?", "Fine.", "Mojito", "No."])
     reply = next(t for t in robot.said if t.startswith("Canberra"))
-    assert reply.endswith("I'm happy to recommend something.")
+    assert reply.endswith("?") and reply != "Canberra - I'm a bartender with hidden depths."   # + the check-in question
     assert "One Mojito, coming right up." in robot.said
 
 
