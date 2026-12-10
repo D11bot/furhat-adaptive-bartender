@@ -1,5 +1,8 @@
 """Humour library and the bandit that picks the style (script: Humour library).
 
+With --llm-jokes the LLM writes the joke in the style the bandit picked (prompts/joke.md);
+these fixed jokes are the default and the fallback.
+
 Thompson sampling with one Beta prior per style. Reward 1 = the customer smiles
 within 5 s after the joke, 0 otherwise. The bandit lives as long as the program,
 so it learns across customers.
@@ -12,8 +15,8 @@ from .moods import ABSURD, PUNS, SELF_IRONY, TEASING
 JOKES = {
     PUNS: (
         "I tried to write a song about tonic water. It never got past the first few bars.",
-        "Gin and tonic have a complicated relationship, but it always works out on the rocks.",
-        "The espresso and I have a lot in common: we both work under pressure.",
+        "Rum and cola have a complicated relationship, but it always works out on the rocks.",
+        "The Weissbier and I have a lot in common: we both have a good head on us.",
     ),
     SELF_IRONY: (
         "Don't worry about tipping. I'm saving up for a body.",

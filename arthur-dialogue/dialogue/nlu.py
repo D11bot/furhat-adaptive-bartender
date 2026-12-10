@@ -46,10 +46,15 @@ RUDE = r"\b(idiot|stupid|dumb|useless|shut up|screw you|hate you|moron|piece of 
 GOODBYE = r"\b(bye|goodbye|good night|see you|see ya|gotta go|got to go|have to go|i'?m leaving|i'?m off|cheers,? bye)\b"
 CORRECT = r"\bi'?m not (sad|angry|upset|mad|grumpy|happy|surprised|down)\b|\bi am not (sad|angry|upset|mad|happy)\b"
 DRIVING = r"\b(driv(e|ing)|my car|designated driver)\b"
-WHATS_IN = r"what'?s in (it|that|the|a)|ingredients|what is (it|that|in)\b|what'?s that\b"
+WHATS_IN = r"what'?s in (it|that|the|a)|ingredients|what is (it|that|in)\b|what'?s that\b|" \
+           r"tell me (more )?about (it|that)|how does (it|that) taste|what does (it|that) taste"
+# about a named drink: "what's a Hugo?", "tell me about the Negroni", "how does the Mojito taste?"
+ABOUT_DRINK = r"\bwhat('?s| is) (a|an|the|in)\b|tell me (more )?about|how does .* taste|what does .* taste|" \
+              r"what('?s| is) the difference"
 ASK_MENU = r"what (do|have|else do) you (have|got|serve)|\bmenu\b|\boptions\b|what('?s| is) there|" \
            r"what can i (get|have|order)|what drinks"
 UNSURE = r"don'?t know|not sure|no idea|surprise me|you (choose|pick|decide)|recommend|whatever you|dunno|" \
+         r"best drink|what'?s good|what would you (have|take|get|drink)|" \
          r"up to you|anything('s| is)? fine|you tell me|something good"
 ACCEPT = r"^(yes|yeah|yep|yup|sure|ok(ay)?|please|go on|sounds (good|great)|why not|absolutely|definitely|" \
          r"of course|let'?s do it|i'?ll (take|have) (it|that|one)|perfect|great|fine|alright|deal|go for it|lovely)\b"
@@ -65,7 +70,7 @@ THINKING = r"^(uh+|um+|er+|erm|hmm+|mm+|let me think|let me see|give me a (sec|s
            r"wait|hold on|good question|i'?m thinking|i don'?t know yet|thinking)[ ,.!?]*$"
 # A sentence that stops before the important part: "I'd like a", "can I get the", "maybe"
 INCOMPLETE_END = {"a", "an", "the", "some", "and", "or", "but", "with", "of", "to", "like", "um", "uh", "er", "erm",
-                  "hmm", "maybe", "your"}
+                  "hmm", "your"}          # "maybe" alone is caught by the start pattern; "a beer maybe" is done
 NEGATORS = {"not", "no", "nothing", "without", "less", "too", "isn't", "aren't", "don't", "never", "nor"}
 SENSITIVE = r"\b(politic\w*|election|president|prime minister|religio\w*|god|church|war|vote|abortion|immigra\w*)\b"
 ABOUT_ARTHUR = r"are you (real|a robot|human|alive|an? ai|conscious|sentient)|who (made|built) you|" \
@@ -189,6 +194,8 @@ class RuleNLU:
             r.intent = "correct_mood"
             rest = re.split(r"not \w+", t, maxsplit=1)[-1]
             r.stated_mood = next((m for w, m in MOOD_WORDS.items() if re.search(rf"\b{w}\b", rest)), "neutral")
+        elif d and (_has(WHATS_IN, t) or _has(ABOUT_DRINK, t)):
+            r.intent, r.drink = "whats_in", d.name          # asks about it, does not order it
         elif d:
             r.intent, r.drink = "order", d.name
         elif cat and not _has(WHATS_IN, t) and not _has(ASK_MENU, t):

@@ -3,7 +3,11 @@
   python run_arthur.py --simulate                          # console only, face from the keyboard
   python run_arthur.py --simulate --camera 0               # console + Dan's webcam tracker
   python run_arthur.py --furhat 127.0.0.1 --camera 0       # virtual Furhat + webcam window + subtitle window
-  options: --adaptive off (baseline)   --llm gemini [--llm-rephrase off]   --ssml   --voice NAME   --log-dir logs
+  options: --adaptive off (baseline)   --llm auto|gemini|off [--llm-rephrase off] [--llm-jokes]   --ssml
+           --voice NAME   --log-dir logs
+
+Gemini: put GEMINI_API_KEY=... into arthur-dialogue/.env (see .env.example). With --llm auto (default) Arthur
+uses Gemini when that key is there and google-genai is installed, otherwise the offline rules.
 
 Logs: logs/<session>.csv (Dan's SessionTrajectory format, read by
 arthur-expression/study/study_analysis.py) and logs/<session>.jsonl (all details).
@@ -14,6 +18,7 @@ Keyboard (always): anything you type is what the customer says.
   /quit
 """
 import argparse
+import os
 import queue
 import sys
 import threading
@@ -25,6 +30,45 @@ from dialogue.expression import DEFAULT_HSE, DEFAULT_YUNET, try_arthur_live
 from dialogue.perception import ManualPerception, WebcamPerception
 from dialogue.robot import ConsoleRobot, FurhatRobot
 from dialogue.state_machine import Arthur
+
+
+def load_env(path=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")):
+    """Read KEY=VALUE lines from arthur-dialogue/.env (no extra package needed). Real env vars win."""
+    if not os.path.exists(path):
+        return
+    with open(path, encoding="utf-8-sig") as f:
+        for raw in f:
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key, value = key.strip(), value.strip().strip('"').strip("'")
+            if key and value and key not in os.environ:
+                os.environ[key] = value
+
+
+def make_phraser(choice):
+    """--llm auto|gemini|off -> GeminiPhraser or None, with a one-line status in the terminal."""
+    if choice == "off":
+        print("  [LLM off: offline rules and scripted lines]")
+        return None
+    if not os.environ.get("GEMINI_API_KEY"):
+        print("  [LLM off: no GEMINI_API_KEY in arthur-dialogue/.env]" if choice == "auto" else
+              "  [--llm gemini needs GEMINI_API_KEY in arthur-dialogue/.env; running without LLM]")
+        return None
+    try:
+        from dialogue.llm import GeminiPhraser
+        phraser = GeminiPhraser()
+    except ImportError:
+        print("  [LLM off: pip install google-genai]")
+        return None
+    ok, seconds, error = phraser.ping()
+    if ok:
+        print(f"  [LLM: Gemini {phraser.model}, test call {seconds:.1f} s"
+              + (" - slow, many lines will fall back to the script" if seconds > 2.5 else "") + "]")
+    else:
+        print(f"  [LLM test call failed ({error}); Arthur still tries every turn and falls back to the script]")
+    return phraser
 
 
 def keyboard(perception, robot, utterances, stop, live, traj, camera_on):
@@ -68,16 +112,20 @@ def main(argv=None):
     ap.add_argument("--hse", default=str(DEFAULT_HSE))
     ap.add_argument("--tau", type=float, default=1.0)
     ap.add_argument("--adaptive", choices=["on", "off"], default="on")
-    ap.add_argument("--llm", choices=["off", "gemini"], default="off")
+    ap.add_argument("--llm", choices=["auto", "off", "gemini"], default="auto",
+                    help="auto (default): Gemini if GEMINI_API_KEY is in .env, else offline rules")
     ap.add_argument("--llm-rephrase", choices=["on", "off"], default="on",
-                    help="with --llm gemini: also reword every scripted line (slower; off = only greeting + understanding)")
+                    help="LLM words the lines in S1, S2, S4, S6, S7 (off = only greeting + understanding)")
+    ap.add_argument("--llm-jokes", action="store_true",
+                    help="joke slot: the LLM writes the joke in the style the bandit picked (fixed jokes = fallback)")
     ap.add_argument("--log-dir", default="logs")
     ap.add_argument("--idle-every", type=float, default=20.0)
     ap.add_argument("--verbose", action="store_true", help="print every gesture and every log event")
     args = ap.parse_args(argv)
+    load_env()
 
     cfg = Config(adaptive=args.adaptive == "on", idle_gesture_every_s=args.idle_every,
-                 llm_rephrase=args.llm_rephrase == "on")
+                 llm_rephrase=args.llm_rephrase == "on", llm_jokes=args.llm_jokes)
     log = EventLog(adaptive=cfg.adaptive, log_dir=args.log_dir, echo=args.verbose)
 
     live = try_arthur_live()
@@ -118,10 +166,7 @@ def main(argv=None):
     else:
         robot = ConsoleRobot(listen_fn=listen, verbose=args.verbose)
 
-    phraser = None
-    if args.llm == "gemini":
-        from dialogue.llm import GeminiPhraser
-        phraser = GeminiPhraser()
+    phraser = make_phraser(args.llm)
 
     arthur = Arthur(robot, perception, log, cfg, phraser=phraser)
     arthur.stop_event = stop

@@ -34,4 +34,7 @@ class Config:
     # LLM
     llm_timeout_s: float = 3.0               # no answer in time -> scripted seed line
     llm_enabled: bool = True
-    llm_rephrase: bool = True                # let the LLM reword every scripted line (seed = fallback)
+    llm_rephrase: bool = True                # let the LLM reword scripted lines (seed = fallback)
+    llm_states: tuple = ("S1", "S2", "S4", "S6", "S7")   # Julian's plan: S0/S3 fixed, S5 hard-coded
+    llm_jokes: bool = False                  # joke slot: LLM writes the joke in the bandit's style (fixed jokes = fallback)
+    history_turns: int = 12                  # how many turns of this visit the LLM sees

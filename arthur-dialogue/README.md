@@ -20,7 +20,7 @@ goes into his `SessionTrajectory`, and every dialogue event is written there too
 | S7 Farewell | mood goodbye, "you look lighter" if the mood improved, logs `script_complete` |
 | Global handlers | silence, unclear speech, off-topic (offscript / redirected / forced), rude, safety (fixed text), goodbye, mood correction, driving |
 | Golden rules | max. two alcoholic suggestion turns, always a non-alcoholic option, driving → only non-alcoholic |
-| LLM | Gemini words S1 and (optionally) every line; offline rule-based understanding as fallback |
+| LLM | Gemini (default `gemini-3.5-flash-lite`) understands every turn and words S1, S2, S4, S6, S7 and the turn-taking question, with the drink facts and what the guest said this visit; S0, S3, S5 stay fixed. Instructions in `prompts/` (see `prompts/README.md`). Offline rules + scripted lines as fallback |
 
 Drinks, house picks (beer → Franziskaner Weissbier, liquor → Hennessy, cocktail → Mojito, vodka → Moscow Mule) and mood roles live in `data/drinks.json` – edit that file, not the code.
 
@@ -30,12 +30,12 @@ Not yet: name handling, "neutral face looks surprised" reaction, joke slots outs
 
 ```bash
 pip install -r requirements.txt -r ../arthur-expression/live/requirements.txt
-python -m pytest -q                                    # 106 tests, no camera / robot / key needed
+python -m pytest -q                                    # 132 tests, no camera / robot / key needed
 python run_arthur.py --simulate                        # console, face from the keyboard
 python run_arthur.py --simulate --camera 0             # console + Dan's webcam tracker
 python run_arthur.py --furhat 127.0.0.1 --camera 0     # virtual Furhat (Realtime API on) + webcam window + always-on-top subtitle window (--no-preview / --no-subtitles); --ssml for mood speech rate
 python run_arthur.py --simulate --adaptive off         # baseline condition for the study
-set GEMINI_API_KEY=...  &&  python run_arthur.py --simulate --llm gemini
+python run_arthur.py --simulate --llm off                # without Gemini (default: on if .env has a key)
 ```
 
 Model files for the webcam: `face_detection_yunet_2023mar.onnx` and `enet_b0_8_best_afew.onnx` in
@@ -43,7 +43,11 @@ Model files for the webcam: `face_detection_yunet_2023mar.onnx` and `enet_b0_8_b
 
 **VS Code:** open the repo root, pick a Python interpreter with the requirements installed, then
 F5 → "Arthur: Simulation", "… + webcam", "Arthur: virtual Furhat + webcam" (breakpoints work);
-tests in the Testing tab. For Gemini copy `.env.example` to `.env` and add the key.
+tests in the Testing tab.
+
+**Gemini:** `pip install -U google-genai`, copy `.env.example` to `.env` and put your key from
+https://aistudio.google.com/apikey there. At start Arthur prints `[LLM: Gemini ..., test call 0.8 s]`.
+`--llm-jokes` lets Gemini write the joke after serving (style still picked by the bandit).
 
 Without `--camera` the face comes from the keyboard:
 `/face happy|neutral|surprise|sad|angry|unclear|none`, `/voice` (someone talks off-camera), `/quit`.
