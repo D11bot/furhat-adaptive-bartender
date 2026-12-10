@@ -16,7 +16,7 @@ from typing import Callable, Dict, List, Optional
 from . import lines, menu
 from .config import Config
 from .events import EventLog
-from .gestures import BASELINE_STYLE, G, backchannel, is_allowed, pick_idle, style_for
+from .gestures import ARTHUR_LIBRARY, BASELINE_STYLE, G, backchannel, is_allowed, pick_idle, style_for
 from .humour import JOKE_LANDED, JOKE_MISSED, HumourBandit
 from .moods import ABSURD, CONFIDENT, NO_FACE, PUNS, SELF_IRONY, TEASING, UNCLEAR, Mood, Reading, policy_for
 from .nlu import NLU, RuleNLU
@@ -308,7 +308,8 @@ class Arthur:
         }
         result, reason = self.phraser.phrase(request, timeout_s=self.cfg.llm_timeout_s)
         if result is not None:
-            w, q, g = result.get("welcome"), result.get("question"), result.get("gesture") or None
+            w, q, g = (self._clean_reply(result.get("welcome")), self._clean_reply(result.get("question")),
+                       result.get("gesture") or None)
             ok = (isinstance(w, str) and isinstance(q, str) and w.strip() and q.strip().endswith("?")
                   and len((w + " " + q).split()) <= 40 and (g is None or is_allowed(g)))
             if ok:
@@ -769,8 +770,8 @@ class Arthur:
                     self.visit.history[-1]["text"] = text
                     self._note("guest", text)
                     nlu = self.understand(text, state, question)
-                elif nlu.intent not in ("thinking",) and nlu.intent in ("small_talk", "unclear", "preference") \
-                        and not nlu.drink:
+                elif not nlu.drink and not nlu.category and nlu.intent not in (
+                        "thinking", "accept", "decline", "goodbye", "safety", "rude", "correct_mood", "off_topic"):
                     self.log.log_event("incomplete", text, state=state)
                     self._say_line(lines.STILL_THINKING.get(state, lines.STILL_THINKING["default"]),
                                    guide="turn_taking")
@@ -896,7 +897,8 @@ class Arthur:
         out.sentiment = data.get("speech_sentiment") if data.get("speech_sentiment") in ("positive", "neutral", "negative") \
             else rules.sentiment
         out.short = rules.short
-        out.driving = rules.driving or bool(data.get("driving"))
+        out.driving = rules.driving or (bool(data.get("driving")) and not re.search(
+            r"driv(ing|er'?s) (test|lesson|exam|licen[cs]e)", text.lower()))
         out.stated_mood = data.get("stated_mood") or rules.stated_mood
         ans = data.get("offtopic_answer")
         out.answer = ans.strip() if isinstance(ans, str) and 0 < len(ans.split()) <= 25 else None
@@ -1027,7 +1029,7 @@ class Arthur:
         req = {"style": style, "mood": self._mood_key(), "drink": served, "memory": self._memory_notes(),
                "used": sorted(v.jokes_used)}
         data, reason = self.phraser.joke(req, timeout_s=self.cfg.llm_timeout_s)
-        j = data.get("joke") if data else None
+        j = self._clean_reply(data.get("joke")) if data else None
         if isinstance(j, str) and j.strip() and len(j.split()) <= 35 and not j.rstrip().endswith("?") \
                 and self._names_in(j) <= {served} and j.strip() not in v.jokes_used:
             return j.strip(), "llm"
@@ -1133,7 +1135,7 @@ class Arthur:
                    "facts": [menu.MENU[n].to_fact() for n in sorted(names | extra)],
                    "history": self.visit.history[-self.cfg.history_turns:]}
             data, reason = self.phraser.rephrase(req, timeout_s=self.cfg.llm_timeout_s)
-            reply = data.get("reply") if data else None
+            reply = self._clean_reply(data.get("reply")) if data else None
             if self._valid_rephrase(seed, reply, extra):
                 text, source = reply.strip(), "llm"
             else:
@@ -1142,14 +1144,27 @@ class Arthur:
         self._say(text, source=source, rate=self._rate())
 
     @staticmethod
+    def _clean_reply(reply):
+        """Only the spoken words: drop stage directions ("*smiles*", "[Nod]") and a leaked gesture name
+        ("--Thoughtful Take care ..."), which Furhat would read out loud."""
+        if not isinstance(reply, str):
+            return reply
+        r = re.sub(r"\*[^*]*\*|\[[^\]]*\]|\((?:%s)\)" % "|".join(ARTHUR_LIBRARY), " ", reply)
+        r = re.sub(r"^[^\w\"']+", "", r.strip())
+        head = r.split(" ", 1)
+        if len(head) == 2 and head[0].strip(":,.-") in ARTHUR_LIBRARY and head[1][:1].isupper():
+            r = head[1]
+        return re.sub(r"\s{2,}", " ", r).strip()
+
+    @staticmethod
     def _names_in(text: str) -> set:
         """Menu drinks named in a text, longest name first ("Virgin Mojito" is not also a "Mojito")."""
         found, rest = set(), text or ""
         for name in sorted(menu.MENU, key=len, reverse=True):
             pattern = rf"(?<![\w']){re.escape(name)}(?![\w'])"
-            if re.search(pattern, rest):
+            if re.search(pattern, rest, re.I):                  # "water" = "Water"
                 found.add(name)
-                rest = re.sub(pattern, " ", rest)
+                rest = re.sub(pattern, " ", rest, flags=re.I)
         return found
 
     @classmethod
@@ -1159,7 +1174,9 @@ class Arthur:
         if len(reply.split()) > max(45, int(len(seed.split()) * 1.6)):
             return False
         if seed.rstrip().endswith("?") and not reply.rstrip().endswith("?"):
-            return False
+            return False                          # keep the question at the end
+        if ("?" in seed) != ("?" in reply):
+            return False                          # ... and add none ("Great choice. Ready to pour?" before serving)
         names_seed, names_reply = cls._names_in(seed), cls._names_in(reply)
         # no drink dropped, no new drink added (extra: drinks the line may mention, e.g. the one they had)
         return names_seed <= names_reply <= names_seed | set(extra)

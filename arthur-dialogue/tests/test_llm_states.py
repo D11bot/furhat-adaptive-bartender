@@ -261,3 +261,87 @@ def test_a_beer_maybe_is_a_finished_sentence():
     r = RuleNLU().understand("Hmm, a beer maybe", "S3")
     assert r.complete and r.intent == "order_category" and r.category == "beer"
     assert RuleNLU().understand("Maybe the", "S3").complete is False
+
+
+# ------------------------------------------------------------------ first real Gemini run (2026-12-10)
+def test_leaked_gesture_names_and_stage_directions_are_removed():
+    assert Arthur._clean_reply("‐‐Thoughtful Take care of yourself tonight.") == "Take care of yourself tonight."
+    assert Arthur._clean_reply("*smiles* Here you go!") == "Here you go!"
+    assert Arthur._clean_reply("Thoughtful choice, that one.") == "Thoughtful choice, that one."
+
+
+class _Err(Exception):
+    def __init__(self, code):
+        super().__init__(f"{code} error")
+        self.code = code
+
+
+def _phraser(answers):
+    """GeminiPhraser without network: the fake client answers / raises in order and records the model."""
+    from concurrent.futures import ThreadPoolExecutor
+    from dialogue.llm import GeminiPhraser
+    g = GeminiPhraser.__new__(GeminiPhraser)
+    g.model, g.models, g._cool, g.no_thinking = "lite", ["lite", "flash"], {}, set()
+    g.thinking_override, g.last_model, g._pool = None, "lite", ThreadPoolExecutor(max_workers=1)
+    used = []
+
+    class Resp:
+        def __init__(self, text):
+            self.text = text
+
+    class Models:
+        def generate_content(self, model, contents, config):
+            used.append(model)
+            a = answers.pop(0)
+            if isinstance(a, Exception):
+                raise a
+            return Resp(a)
+
+    g.client = type("C", (), {"models": Models()})()
+    return g, used
+
+
+def test_overloaded_model_asks_the_backup_at_once_and_keeps_it_for_a_while():
+    g, used = _phraser([_Err(503), '{"reply": "Hi!"}', '{"reply": "Again"}'])
+    assert g.rephrase({"state": "S2", "seed": "Hello there friend."})[0] == {"reply": "Hi!"}
+    assert g.rephrase({"state": "S2", "seed": "Hello there friend."})[0] == {"reply": "Again"}
+    assert used == ["lite", "flash", "flash"] and g.last_model == "flash"
+
+
+def test_both_models_down_falls_back_to_the_script():
+    g, used = _phraser([_Err(429), _Err(429)])
+    data, reason = g.rephrase({"state": "S2", "seed": "Hello there friend."})
+    assert data is None and reason.startswith("error") and used == ["lite", "flash"]
+
+
+def test_llm_may_not_add_a_question_to_a_statement():
+    assert not Arthur._valid_rephrase("Great choice. Well, my choice, but you agreed.",
+                                      "Great choice. Well, my choice, but you agreed. Ready to pour?")
+    assert Arthur._valid_rephrase("Fine is a fine start. What can I pour you? I'm happy to recommend something.",
+                                  "Fine works. What can I pour you?")
+
+
+def test_long_day_is_negative():
+    from dialogue.nlu import RuleNLU
+    assert RuleNLU().understand("Long day at work, honestly.", "S2").sentiment == "negative"
+
+
+def test_ping_tries_the_backup_and_stops_on_a_bad_key():
+    g, used = _phraser([_Err(429), '{"reply": "Hi!"}'])
+    ok, seconds, error = g.ping(timeout_s=2)
+    assert ok and used == ["lite", "flash"]
+    g, used = _phraser([Exception("400 API key not valid")])
+    ok, seconds, error = g.ping(timeout_s=2)
+    assert not ok and "API key" in error and used == ["lite"]
+
+
+def test_lowercase_drink_names_count():
+    assert Arthur._valid_rephrase("A Mojito? Or the Water if you'd rather skip the alcohol. Want one?",
+                                  "A Mojito, or water if you'd rather skip the alcohol. Want one?")
+
+
+def test_passing_the_driving_test_is_not_driving():
+    from dialogue.nlu import RuleNLU
+    r = RuleNLU().understand("I just passed my driving test!", "S2")
+    assert not r.driving and r.preferences.get("alcohol") is not False and r.sentiment == "positive"
+    assert RuleNLU().understand("Yes, but I'm driving", "S4").driving

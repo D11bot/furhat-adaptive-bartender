@@ -13,5 +13,6 @@ Drink facts (use only these, never invent ingredients): {facts}
 Scripted line: "{seed}"
 
 Rules: keep the intent, every drink name in the line and the question if the line has one; no other drinks;
-no new offers; at most two sentences plus the question; if humour is not allowed, no jokes or teasing.
+no new offers and no extra question if the line has none; at most two sentences plus the question; if humour is not allowed, no jokes or teasing.
+The reply is only the words Arthur speaks: no gesture names, stage directions, emojis or symbols.
 Return JSON: {"reply": "..."}

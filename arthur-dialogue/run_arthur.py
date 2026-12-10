@@ -64,7 +64,7 @@ def make_phraser(choice):
         return None
     ok, seconds, error = phraser.ping()
     if ok:
-        print(f"  [LLM: Gemini {phraser.model}, test call {seconds:.1f} s"
+        print(f"  [LLM: Gemini {phraser.last_model}, test call {seconds:.1f} s"
               + (" - slow, many lines will fall back to the script" if seconds > 2.5 else "") + "]")
     else:
         print(f"  [LLM test call failed ({error}); Arthur still tries every turn and falls back to the script]")

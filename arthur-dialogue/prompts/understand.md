@@ -21,6 +21,8 @@ Intents:
   sensitive (politics/religion), about_arthur, unclear, goodbye, correct_mood ("I'm not sad, just tired"),
   rude, safety (self-harm).
 - "Yes, but no alcohol" / "yes, but I'm driving" = accept with alcohol false.
+- driving = true only if they will drive ("I'm driving", "I have to drive home"); "I passed my driving test" is
+  a celebration, not driving.
 - "It's too sweet, can I have something else?" = decline, wants_other true, avoid ["sweet"], sentiment negative.
 
 Fields:

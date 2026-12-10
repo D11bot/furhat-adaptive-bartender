@@ -14,7 +14,9 @@ no answer in time -> the caller uses the seed line and logs a fallback.
 Setup:
     pip install google-genai
     put GEMINI_API_KEY=... into arthur-dialogue/.env (run_arthur.py reads it)
-    optional: GEMINI_MODEL (default: gemini-3.5-flash-lite, the fastest), GEMINI_THINKING (minimal/low/...)
+    optional: GEMINI_MODEL (default: gemini-3.5-flash-lite, the fastest), GEMINI_BACKUP_MODEL
+    (default: gemini-3.6-flash, used for 30 s when the main model is overloaded or out of quota),
+    GEMINI_THINKING (minimal/low/...)
 """
 import json
 import os
@@ -28,6 +30,7 @@ from .gestures import ARTHUR_LIBRARY
 
 PROMPTS = Path(__file__).resolve().parent.parent / "prompts"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
+BACKUP_MODEL = "gemini-3.6-flash"      # own quota; free tier only ~5 requests/min, so it is the backup
 GUIDES = {"S2": "S2_checkin", "S4": "S4_recommend", "S6": "S6_checkback", "S7": "S7_farewell",
           "turn_taking": "turn_taking"}
 
@@ -126,21 +129,47 @@ def build_prompt(request: dict) -> Tuple[str, dict, float]:
     raise ValueError(f"unknown task {task}")
 
 
+def default_thinking(model: str) -> str:
+    """Flash-Lite thinks "minimal" by default; Flash would think "medium" (too slow for a 3 s budget)."""
+    return "minimal" if re.search(r"flash-lite|\b3(\.6)?-flash", model) else ""
+
+
 class GeminiPhraser:
     def __init__(self, model: Optional[str] = None, api_key: Optional[str] = None):
         from google import genai  # imported lazily: tests and seed-only runs need no key
-        self.client = genai.Client(api_key=api_key or os.environ.get("GEMINI_API_KEY"))
+        key = api_key or os.environ.get("GEMINI_API_KEY")
+        try:                     # no SDK retries (they eat the 3 s budget and block the pool); 10 s = API minimum
+            from google.genai import types
+            self.client = genai.Client(api_key=key, http_options=types.HttpOptions(
+                timeout=10000, retry_options=types.HttpRetryOptions(attempts=1)))
+        except Exception:        # older google-genai
+            self.client = genai.Client(api_key=key)
         self.model = model or os.environ.get("GEMINI_MODEL") or DEFAULT_MODEL
-        # Flash-Lite thinks "minimal" by default; Flash would think "medium" (too slow for a 3 s budget).
-        self.thinking = os.environ.get("GEMINI_THINKING", "minimal" if re.search(r"flash-lite|\b3(\.6)?-flash", self.model)
-                                       else "")
-        self._pool = ThreadPoolExecutor(max_workers=2)
+        backup = os.environ.get("GEMINI_BACKUP_MODEL", BACKUP_MODEL)
+        self.models = [self.model] + ([backup] if backup and backup != self.model else [])
+        self.thinking_override = os.environ.get("GEMINI_THINKING")
+        self.no_thinking = set()             # models that refused the thinking setting
+        self._cool: Dict[str, float] = {}    # model -> time until which it is skipped (503 / 429)
+        self.last_model = self.model
+        self._pool = ThreadPoolExecutor(max_workers=4)
+
+    @property
+    def thinking(self) -> str:
+        return self.thinking_override if self.thinking_override is not None else default_thinking(self.model)
+
+    def _model_now(self) -> str:
+        now = time.monotonic()
+        for m in self.models:
+            if self._cool.get(m, 0.0) <= now:
+                return m
+        return min(self.models, key=lambda m: self._cool.get(m, 0.0))
 
     def _prompt(self, request: dict) -> Tuple[str, dict]:
         prompt, schema, _ = build_prompt(request)
         return prompt, schema
 
-    def _call(self, prompt: str, schema: dict, temperature: float = 0.9) -> str:
+    def _call(self, prompt: str, schema: dict, temperature: float = 0.9, _retry: bool = False) -> str:
+        model = self._model_now()
         config = {
             "system_instruction": PERSONA,
             "response_mime_type": "application/json",
@@ -148,27 +177,43 @@ class GeminiPhraser:
             "temperature": temperature,
             "max_output_tokens": 512,          # includes thinking tokens
         }
-        if self.thinking:
-            config["thinking_config"] = {"thinking_level": self.thinking}
-        resp = self.client.models.generate_content(model=self.model, contents=prompt, config=config)
+        thinking = self.thinking_override if self.thinking_override is not None else default_thinking(model)
+        if thinking and model not in self.no_thinking:
+            config["thinking_config"] = {"thinking_level": thinking}
+        t0 = time.monotonic()
+        try:
+            resp = self.client.models.generate_content(model=model, contents=prompt, config=config)
+        except Exception as e:
+            code = getattr(e, "code", None) or getattr(e, "status_code", None)
+            if code in (429, 503):           # out of quota / overloaded: use the other model for a while
+                self._cool[model] = time.monotonic() + (30.0 if code == 429 else 5.0)
+                other = self._model_now()
+                if other != model and time.monotonic() - t0 < 1.2 and not _retry:
+                    return self._call(prompt, schema, temperature, _retry=True)   # still time: ask the other one
+            elif "think" in str(e).lower():
+                self.no_thinking.add(model)
+            raise
+        self.last_model = model
         return resp.text
 
-    def ping(self, timeout_s: float = 10.0) -> Tuple[bool, float, str]:
-        """One tiny call at start-up: (ok, seconds, error). Drops the thinking setting if the model refuses it."""
-        for attempt in range(2):
+    def ping(self, timeout_s: float = 15.0) -> Tuple[bool, float, str]:
+        """Tiny calls at start-up (also opens the connection): (ok, seconds of the last call, error).
+        Tries the backup model if the main one is overloaded / out of quota."""
+        error = "unknown"
+        for attempt in range(len(self.models) + 1):
             t0 = time.monotonic()
-            future = self._pool.submit(self._call, 'Say hi. Return JSON: {"reply": "..."}', REPHRASE_SCHEMA, 0.0)
+            future = self._pool.submit(self._call, 'Say hi to a guest. Return JSON: {"reply": "..."}',
+                                       REPHRASE_SCHEMA, 0.0)
             try:
                 json.loads(future.result(timeout=timeout_s))
                 return True, time.monotonic() - t0, ""
             except FutureTimeout:
-                return False, timeout_s, "timeout"
+                error = "timeout"
             except Exception as e:
-                if attempt == 0 and self.thinking and "think" in str(e).lower():
-                    self.thinking = ""
-                    continue
-                return False, time.monotonic() - t0, f"{type(e).__name__}: {str(e)[:160]}"
-        return False, 0.0, "unknown"
+                error = f"{type(e).__name__}: {str(e)[:200]}"
+                if "API_KEY" in str(e) or "API key" in str(e) or "PERMISSION_DENIED" in str(e):
+                    break
+        return False, time.monotonic() - t0, error
 
     def understand(self, request: dict, timeout_s: float = 3.0) -> Tuple[Optional[dict], str]:
         return self.phrase(dict(request, task="understand"), timeout_s)

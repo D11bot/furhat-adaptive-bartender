@@ -46,6 +46,7 @@ RUDE = r"\b(idiot|stupid|dumb|useless|shut up|screw you|hate you|moron|piece of 
 GOODBYE = r"\b(bye|goodbye|good night|see you|see ya|gotta go|got to go|have to go|i'?m leaving|i'?m off|cheers,? bye)\b"
 CORRECT = r"\bi'?m not (sad|angry|upset|mad|grumpy|happy|surprised|down)\b|\bi am not (sad|angry|upset|mad|happy)\b"
 DRIVING = r"\b(driv(e|ing)|my car|designated driver)\b"
+NOT_DRIVING = r"driv(ing|er'?s) (test|lesson|exam|licen[cs]e|school|instructor)|passed my driv"
 WHATS_IN = r"what'?s in (it|that|the|a)|ingredients|what is (it|that|in)\b|what'?s that\b|" \
            r"tell me (more )?about (it|that)|how does (it|that) taste|what does (it|that) taste"
 # about a named drink: "what's a Hugo?", "tell me about the Negroni", "how does the Mojito taste?"
@@ -95,9 +96,13 @@ MOOD_WORDS = {"tired": "neutral", "fine": "neutral", "ok": "neutral", "okay": "n
               "good": "happy", "great": "happy", "sad": "sad", "angry": "angry", "surprised": "surprise"}
 
 
+NEG_PHRASES = r"long (day|week|shift|night)|busy (day|week)|(hard|tough|crazy|hectic|rough) (day|week)|been better|" \
+              r"could be better|not (great|good|so good|the best)|so[- ]so|meh\b|draining|drained|knackered|wiped out|burn(t|ed) out"
+
+
 def sentiment(t: str):
     words = re.findall(r"[a-z']+!?", t)
-    score = 0
+    score = -1 if _has(NEG_PHRASES, t) else 0
     for i, w in enumerate(words):
         w = w.rstrip("!")
         neg = i > 0 and (words[i - 1] in ("not", "never", "no") or words[i - 1].endswith("n't"))
@@ -169,7 +174,7 @@ class RuleNLU:
             return r
         r.sentiment, r.short = sentiment(t)
         r.preferences = preferences(t)
-        r.driving = _has(DRIVING, t)
+        r.driving = _has(DRIVING, t) and not _has(NOT_DRIVING, t)
         if r.driving:
             r.preferences["alcohol"] = False
         if _has(CELEBRATION, t) and r.sentiment != "negative":
