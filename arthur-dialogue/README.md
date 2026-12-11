@@ -47,7 +47,8 @@ Then check the microphone in the Windows sound settings and in the Furhat web in
 before every line and listen, and Furhat does not listen while it plays (`--no-whistle` to rule it out).
 
 Model files for the webcam: `face_detection_yunet_2023mar.onnx` and `enet_b0_8_best_afew.onnx` in
-`../arthur-expression/live/models/` (or pass `--yunet` / `--hse`). They are git-ignored.
+`../arthur-expression/live/models/` (or pass `--yunet` / `--hse`). They are git-ignored; Dan's
+`python ../arthur-expression/live/get_models.py` downloads them.
 
 **VS Code:** open the repo root, pick a Python interpreter with the requirements installed, then
 F5 → "Arthur: Simulation", "… + webcam", "Arthur: virtual Furhat + webcam" (breakpoints work);
