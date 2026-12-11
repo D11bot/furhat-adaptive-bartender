@@ -1,9 +1,7 @@
 # =====================================================================================
-# Arthur, phase 4 (part D2). I take HSEmotion frame logits, I add a small recalibration head, and I evaluate leave-one-person-out.
-# In the same session I only need E0 and E1 (faces/train/val/y, INPUT, recordings, yunet, detect_single,
-# align_crop). I do not need any DINO features here. I install once:  !pip -q install hsemotion-onnx onnxruntime
-# I also need the filled rating_key_P01_P66.csv uploaded as before (or RATINGS_TEXT).
-# I paste the whole file into ONE cell and run it.
+# I compare frozen HSEmotion predictions with a recalibration head fitted on the frame logits.
+# Run this cell after E0 and E1 in the same Kaggle session. It uses the crops and P01 rating key.
+# Install the model with !pip -q install hsemotion-onnx onnxruntime.
 # =====================================================================================
 import io
 import json
@@ -35,11 +33,11 @@ SKIP_S = 1.0
 VIDEO_DIR = Path("/kaggle/working/arthur_exp2_video"); VIDEO_DIR.mkdir(parents=True, exist_ok=True)
 PHASE_DIR = Path("/kaggle/working/arthur_phase4"); PHASE_DIR.mkdir(parents=True, exist_ok=True)
 VIDEO_EXT = (".webm", ".mp4", ".mov", ".mkv", ".avi")
-PERSONS_ALL = ("P02", "P03", "P01", "P66")
-LOPO_PERSONS = ("P03", "P01", "P66")
-EXCLUDE_PERSONS = ("P02",)        # I score P02 only as a spot check for a weak expresser (valid trials).
-ASSUME_ALL_VALID = ("P03",)       # I rated P03 15/15 = prompt earlier.
-TRIAL_WEIGHT = 16                 # This is one real trial's total weight in synthetic-image units (same scale as before).
+PERSONS_ALL = ("P02", "P03", "P01")
+LOPO_PERSONS = ("P03", "P01")
+EXCLUDE_PERSONS = ("P02",)        # I use the qualifying P02 trials in a separate comparison.
+ASSUME_ALL_VALID = ("P03",)       # All 15 P03 trials matched their prompts in the manual review.
+TRIAL_WEIGHT = 16                 # Total weight of one recorded trial, measured in synthetic training images.
 
 
 # ---------------- Recordings, clips, crops ----------------
@@ -200,7 +198,7 @@ ratings["valid_strict"] = ratings["first"].eq(ratings.prompt) & ~ratings.unsure
 ratings["valid_lenient"] = ratings["first"].eq(ratings.prompt)
 ratings["valid"] = ratings[f"valid_{VALID_RULE}"]
 validity = ratings[["person", "trial", "prompt", "first", "unsure", "valid_strict", "valid_lenient", "valid"]]
-# For P02 I use the earlier strict rating (4 valid: happy 3, 7, 11 and surprise 8) if no file supplies it.
+# I include the four P02 trials that matched their prompts in the earlier manual review for a separate comparison.
 if "P02" not in set(validity.person):
     validity = pd.concat([validity, pd.DataFrame([{"person": "P02", "trial": t, "prompt": p, "first": p, "unsure": False,
                                                    "valid_strict": True, "valid_lenient": True, "valid": True}
@@ -220,7 +218,7 @@ for p in LOPO_PERSONS:
 
 # ---------------- Scoring helpers ----------------
 def person_frames(person):
-    """I return (logits n x 7, label ids, trial ids, prompts) for the one-face frames of one person."""
+    """Return seven logits, label IDs, trial IDs and prompts for frames with one face."""
     df_c = crops[person][0]
     face = df_c.loc[df_c.face].reset_index(drop=True)
     return hse_person[person], face.prompt.map(NAME_TO_ID).to_numpy(), face.trial.to_numpy(), face.prompt.to_numpy()
@@ -233,7 +231,7 @@ DEMO_CLASSES = ("neutral", "happy", "sad", "surprise", "angry")   # This is the 
 
 
 def trials_from_scores(person, S, store=None, restrict=None, skip=()):
-    """I average the scores per trial and take the argmax as the decision. `restrict` limits the argmax to those classes; `skip` drops trials (used for calibration)."""
+    """Predict the class with the highest mean score per trial. restrict selects classes and skip lists calibration trials to omit."""
     _, lab, trials, prompts = person_frames(person)
     S = S.copy()
     if restrict:
@@ -258,7 +256,7 @@ def trials_from_scores(person, S, store=None, restrict=None, skip=()):
 
 
 def head_scores(head, S):
-    """I return 7-column decision scores from a head whose classes_ may be only a subset."""
+    """Map the fitted classes to a seven-column matrix of decision scores."""
     present = list(head.steps[-1][1].classes_)
     out = np.full((len(S), 7), -np.inf)
     out[:, present] = head.decision_function(S)
@@ -266,7 +264,7 @@ def head_scores(head, S):
 
 
 def fit_recal(train_persons, synthetic=True, w=TRIAL_WEIGHT):
-    """I fit a logistic recalibration head on the HSEmotion logits: DiffusionFER (weight 1 per image) plus real valid-trial frames (weight w per trial)."""
+    """Fit a logistic head to HSEmotion logits with unit weight per synthetic image and weight w per valid recorded trial."""
     Xs, ys, ws = [], [], []
     if synthetic:
         Xs.append(S_syn_train); ys.append(y_syn_train); ws.append(np.ones(len(y_syn_train)))
@@ -292,7 +290,7 @@ def summarise(tab):
 # ---------------- Results: zero-shot versus recalibrated, leave-one-person-out ----------------
 rows, tables = [], {}          # tables[(model label, person)] holds the per-trial table.
 M_ZS, M_SYN, M_MIX, M_REAL = "HSEmotion zero-shot", "recal: DiffusionFER only", "recal: synthetic + others", "recal: others only"
-# (a) Zero-shot: no training, so it is unbiased for every person.
+# (a) I apply the frozen pretrained HSEmotion classifier directly to each recording.
 for p in PERSONS_ALL:
     tab = trials_from_scores(p, hse_person[p], store=M_ZS); tables[(M_ZS, p)] = tab
     rows.append({"model": M_ZS, "held-out": p, "train": "-", **summarise(tab)})
@@ -312,9 +310,8 @@ def neutral_logits(person, trial):
     return S[trials == trial].mean(0)
 
 
-# (a3) Per-person neutral calibration in logit space: S' = S - (the mean of this person's first neutral trial)
-#      + prior, where prior = the mean neutral-trial logits of the OTHER two people (I never use the held-out person).
-#      I score the remaining 14 trials, and I rescore the plain zero-shot rows below on the same 14 so the pair is fair.
+# (a3) I subtract the mean logits of each participant's first neutral trial and add the mean
+# from the other participants' first neutral trials. I score both settings on the remaining trials.
 M_ZS14, M_ZS514 = "zero-shot (same 14 trials)", "zero-shot, 5 classes (same 14)"
 for p in LOPO_PERSONS:
     cal_t = first_neutral_trial(p)
@@ -331,7 +328,7 @@ head_syn = fit_recal((), synthetic=True)
 for p in PERSONS_ALL:
     tab = trials_from_scores(p, head_scores(head_syn, hse_person[p]), store=M_SYN); tables[(M_SYN, p)] = tab
     rows.append({"model": M_SYN, "held-out": p, "train": "synthetic", **summarise(tab)})
-# (c) Recalibrated leave-one-person-out: synthetic + the other two people's valid frames. I also try a real-only variant.
+# (c) I fit a recalibration head on the other participants in each fold, with and without synthetic images.
 for p in LOPO_PERSONS:
     others = tuple(q for q in LOPO_PERSONS if q != p)
     for synthetic, label in ((True, M_MIX), (False, M_REAL)):
@@ -341,19 +338,19 @@ for p in LOPO_PERSONS:
                      "train": f"{'synthetic + ' if synthetic else ''}{'+'.join(others)} (w={TRIAL_WEIGHT})", **summarise(tab)})
 head_all = fit_recal(LOPO_PERSONS, synthetic=True)
 tab = trials_from_scores("P02", head_scores(head_all, hse_person["P02"]), store=M_MIX); tables[(M_MIX, "P02")] = tab
-rows.append({"model": M_MIX, "held-out": "P02", "train": "synthetic + P03+P01+P66", **summarise(tab)})
+rows.append({"model": M_MIX, "held-out": "P02", "train": "synthetic + " + "+".join(LOPO_PERSONS), **summarise(tab)})
 
 res = pd.DataFrame(rows)
 res.to_csv(PHASE_DIR / "phase4_results.csv", index=False)
 display(res)
-print("\nTotals over the three held-out people (valid trials):")
+print("\nTotals across held-out participants (valid trials):")
 for model_name in res.model.unique():
     sub = res[(res.model == model_name) & res["held-out"].isin(LOPO_PERSONS)]
     ok = sum(int(s.split("/")[0]) for s in sub.valid); n = sum(int(s.split("/")[1]) for s in sub.valid)
     print(f"  {model_name:28s} {ok}/{n} = {ok / max(n, 1):.3f}")
 
 
-# ---------------- Per-class precision / recall / F1. The angry attractor shows up as LOW PRECISION. ----------------
+# I report precision, recall and F1 for each class at the trial and frame levels.
 from sklearn.metrics import precision_recall_fscore_support
 PROMPTED = ["neutral", "happy", "sad", "surprise", "angry"]
 
@@ -371,13 +368,13 @@ def prf_report(model_label, persons=LOPO_PERSONS):
     return out.round(3)
 
 
-print("\nPer-class precision / recall / F1 over the three held-out people (valid trials; frames of valid trials):")
+print("\nPer-class precision / recall / F1 on valid trials and their frames across held-out participants:")
 for label in (M_ZS, M_ZS5, M_ZS14, M_ZS514, M_CAL, M_CAL5, M_SYN, M_MIX, M_REAL):
     print("\n", label)
     display(prf_report(label))
 
 # ---------------- 'Unclear' threshold for the demo: zero-shot margins, correct versus wrong, all valid trials ----------------
-BEST_FOR_TAU = M_ZS5                      # This is my deployment candidate. I would change it to M_CAL5 if calibration won.
+BEST_FOR_TAU = M_ZS5                      # I use the five-class zero-shot scores for the threshold sweep.
 zs = pd.concat([tables[(BEST_FOR_TAU, p)] for p in LOPO_PERSONS], ignore_index=True)
 zs = zs[zs.valid]
 print(f"\n[{BEST_FOR_TAU}] margin (mean top1 - top2 logit) on valid trials:")

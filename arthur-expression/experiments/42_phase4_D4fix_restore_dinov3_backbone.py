@@ -1,11 +1,6 @@
 # =====================================================================================
-# Arthur, phase 4 (D4-fix). I restore the DINOv3 backbone in the variable `model`, then I run D4 again.
-# Why: the first D / D2 / D3 cells I ran (before I renamed the loop variable to `model_name`) ended with a loop
-#      `for model in ...`, which overwrote the global `model` (the DINOv3 network) with a string
-#      such as "M_ZS5". D4 needs the network for parts (i) and (ii). E0 does not reload it on its
-#      own because it only loads when the name `model` is missing. So this cell deletes the string and
-#      reloads the network with E0's exact logic. I touch nothing else in the session.
-# How: I paste this into ONE new cell, I run it once, then I run the D4 cell again (unchanged).
+# I use this cell before D4 when an earlier notebook cell replaced the DINOv3 backbone with a model label.
+# It restores the frozen network in the existing session using the checkpoint settings from E0.
 # =====================================================================================
 import os
 from pathlib import Path

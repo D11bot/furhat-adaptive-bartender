@@ -1,22 +1,27 @@
-# results/ — de-identified tables only
+# Experiment outputs
 
-What goes here (all tabular, participants appear only as pseudonyms P01 / P03 / P66; P02 was
-excluded by the label-validity rule before any model comparison):
+The experiment scripts write their tables to `/kaggle/working/` during a run. I don't commit them to this repository, and the [module README](../README.md) reports the results. This page explains what each file contains so the tables are easier to read.
 
-    00_summary.md                              totals + τ sweep, written by kaggle/41_…D3 and 43_…D4
-    01_summary_all_configs.csv                 every configuration, per held-out person
-    02_precision_recall_f1_all_models.csv      per-class P/R/F1, trial and frame level
-    03_unclear_threshold_sweep.csv             τ → coverage / accuracy among decided
-    04_heldout_diffusionemotion_test.csv       synthetic test split (194 images), DINO heads vs HSEmotion
-    05_dino_vs_hse_same_trials*.csv            same 43 trials, 5 classes, leave-one-person-out
-    06_live_window_tau*.csv                    sliding-window simulation (1.5 / 2 / 3 s)
-    per_trial_*.csv                            one row per trial: person, trial, prompt, decision, margin, valid
-    labels/rating_key*.csv                     blind rating keys: item, person, trial, prompt, manual1
+## Phase 4: validation (files 40 to 43)
 
-What must NOT go here, even though the Kaggle bundle contains it:
+| Generated file | Contents |
+|---|---|
+| `00_summary.md` | Correct predictions by configuration and the effect of the uncertainty threshold. |
+| `01_summary_all_configs.csv` | Results for each configuration and evaluation participant. |
+| `02_precision_recall_f1_all_models.csv` | Precision, recall and F1 for each class, calculated at frame and trial level. |
+| `03_unclear_threshold_sweep.csv` | Number of trials given a label and accuracy among those trials at each threshold. |
+| `04_heldout_diffusionemotion_test.csv` | DINOv3 and HSEmotion results on the held-out synthetic images. |
+| `05_dino_vs_hsemotion_same_trials.csv`, `05b_dino_vs_hsemotion_prf.csv` | DINOv3 and HSEmotion results on the same validated five-class webcam task. |
+| `06_live_window_tau_sweep.csv` | Coverage and accuracy among labelled windows for each window length and threshold. |
+| `06b_live_window_decisions.csv` | One row per replayed live window, with its top class, margin and whether it matched the prompt. |
+| `per_trial_*.csv` | The prompt, predicted class, score margin and validity flag for each trial. |
 
-    *_happy_vs_neutral_vs_angry.png            contact sheet = a participant's face
-    any crop, frame, video, .npy feature cache
+## Phase 5: new recordings (files 50 and 51)
 
-`.gitignore` blocks all of those by extension; `python tools/check_privacy.py` from the repo
-root reports anything that slipped through.
+| Generated file | Contents |
+|---|---|
+| `summary_new_persons.csv` | One row per participant. The `mode` column separates prompted trials from video timelines. |
+| `per_trial_new_persons.csv` | One row per prompted trial. `raw` is the top class and `margin` is the gap to the second class. `correct_vs_prompt` marks a top class that matches the prompt, `decided` marks a trial with a label at the minimum gap of 1.0, and `correct_if_decided` marks a labelled trial that matches the prompt. |
+| `tau_sweep.csv` | Coverage and accuracy among labelled trials for each minimum gap, overall and for each participant. |
+
+The phase 3 rating sheets and any optional phase 5 sheets show face images, so they stay in the private evaluation workspace with the recordings and face crops.

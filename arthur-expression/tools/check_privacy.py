@@ -1,13 +1,13 @@
-"""
-check_privacy.py: I run this from the repository root before every push.
+"""Check expression-module files for recordings, saved outputs and identifying fields.
 
-It reports anything that could carry a participant's face or recording:
-  * media / weight / cache files, by extension (even if .gitignore should have caught them)
-  * notebooks that still have outputs (outputs embed images as base64)
-  * text files (csv / json / md / py) that contain base64 image blobs or data: URIs
-  * csv / json files with a column or key that looks like a real name or a contact field
-  * any file larger than 5 MB
-It exits with 1 if anything is flagged and 0 if the tree is clean. It never modifies a file.
+I used this check to review files before sharing the code. It flags media,
+archives, model files and feature caches by extension. It also checks for
+notebook outputs, encoded data in text files, identifying field names in CSV
+and JSON files, and files larger than 5 MiB.
+
+Run from the arthur-expression directory with python tools/check_privacy.py.
+An exit code of 1 means that the listed files need review. A code of 0 means
+the check found no matches.
 """
 import json
 import re
@@ -27,7 +27,7 @@ SIZE_LIMIT = 5 * 1024 * 1024
 
 
 def tracked_or_all():
-    """I list the files git would commit (tracked + untracked and not ignored). Without git I fall back to every file."""
+    """List tracked and unignored files in the module. Fall back to a directory scan when Git returns no paths."""
     try:
         out = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"],
                              cwd=ROOT, capture_output=True, text=True, check=True).stdout
@@ -36,14 +36,14 @@ def tracked_or_all():
             return files, "git (tracked + untracked, .gitignore applied)"
     except Exception:
         pass
-    return [p for p in ROOT.rglob("*") if p.is_file() and ".git" not in p.parts], "all files (git not available)"
+    return [p for p in ROOT.rglob("*") if p.is_file() and ".git" not in p.parts], "all module files (directory scan)"
 
 
 def notebook_has_outputs(path):
     try:
         nb = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
-        return True   # If I cannot read it, I treat it as suspicious.
+        return True   # Flag unreadable notebooks for review.
     for cell in nb.get("cells", []):
         if cell.get("cell_type") == "code" and cell.get("outputs"):
             return True
@@ -57,7 +57,7 @@ def main():
         rel = p.relative_to(ROOT)
         ext = p.suffix.lower()
         if p.name in (".gitkeep",) or p.resolve() == Path(__file__).resolve():
-            continue   # I skip the checker itself, because it holds the blob patterns as literals.
+            continue   # The checker contains the patterns it searches for.
         if ext in MEDIA:
             flags.append((rel, f"media/weights/cache file ({ext})"))
             continue
@@ -65,7 +65,7 @@ def main():
             flags.append((rel, f"large file ({p.stat().st_size / 1e6:.1f} MB)"))
         if ext == ".ipynb":
             if notebook_has_outputs(p):
-                flags.append((rel, "notebook still has outputs -> jupyter nbconvert --clear-output --inplace"))
+                flags.append((rel, "check notebook readability and clear saved cell outputs"))
             continue
         if ext in TEXT:
             try:
@@ -73,7 +73,7 @@ def main():
             except Exception:
                 continue
             if BASE64_BLOB.search(text):
-                flags.append((rel, "contains a base64 / data-URI blob (embedded image?)"))
+                flags.append((rel, "text matches an embedded image or base64 pattern"))
             if ext == ".csv":
                 header = text.splitlines()[0] if text else ""
                 bad = [h for h in header.split(",") if NAME_FIELDS.match(h.strip().strip('"'))]
@@ -98,7 +98,7 @@ def main():
                     pass
     print(f"checked {len(files)} files [{mode}]")
     if not flags:
-        print("clean: no media, no notebook outputs, no personal fields found")
+        print("No files matched the checks.")
         return 0
     print(f"\n{len(flags)} item(s) to look at before pushing:")
     for rel, why in flags:

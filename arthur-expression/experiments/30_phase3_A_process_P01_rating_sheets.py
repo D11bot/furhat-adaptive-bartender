@@ -1,9 +1,7 @@
 # =====================================================================================
-# Arthur, phase 3. P03 trains, P01 is my development person, P66 is the sealed final test.
-# Before these cells, in the same session, I run from the earlier files: E0, E1, E2, E4, E6.
-#   I do not need E3 / E5 / E8 / E9 / E10. (E0 rebuilds the split, E2 the DiffusionFER features,
-#   E4 the P02/P03 frame features, and E6 defines the fit/score helpers and X_syn / y_syn.)
-# PART A: I process P01 + P66 and I make the rating sheets plus rating_key_P01_P66.csv. I fill in manual1, upload it, then I run part B.
+# I use P03 for training and P01 for development.
+# Cells E0, E1, E2, E4 and E6 prepare the split, face crops, frame features and classifier helpers.
+# In part A, I prepare the rating sheets and rating_key_P01.csv. Enter the ratings in manual1 before part B.
 # =====================================================================================
 
 # %% Cell F0: I check the prerequisites and I define the helpers (finding a recording, crops, HSEmotion, rating parser).
@@ -29,7 +27,7 @@ VIDEO_EXT = (".webm", ".mp4", ".mov", ".mkv", ".avi")
 
 
 def locate_recording(pid):
-    """I find arthur_meeting_<pid>.json (or any JSON with 'segments' in a folder/file named after pid) and its video."""
+    """Find a participant's video and segment manifest using the ID in the folder or filename."""
     jsons = [p for p in INPUT.rglob("*.json") if "__MACOSX" not in p.parts
              and (pid.lower() in p.stem.lower() or pid.lower() in p.parent.name.lower())]
     if not jsons:
@@ -58,7 +56,7 @@ def locate_recording(pid):
 
 
 def trial_crops(person):
-    """I return the frames inside the scored windows as (meta DataFrame, PIL crops of the one-face frames), with the same crop as E4."""
+    """Return metadata for the scored frames and aligned PIL crops for frames with one face."""
     segs = [s for s in recordings[person]["segments"] if s["prompt"] != "speaking"]
     cap = cv2.VideoCapture(str(clip_8fps(person)))
     fps = cap.get(cv2.CAP_PROP_FPS)
@@ -83,7 +81,7 @@ def trial_crops(person):
     return pd.DataFrame(meta), imgs
 
 
-# --- HSEmotion as an optional reference rater. I skip it quietly if the package is not installed. ---
+# I use HSEmotion as a reference when the model is available.
 try:
     from hsemotion_onnx.facial_emotions import HSEmotionRecognizer
     hse = HSEmotionRecognizer(model_name="enet_b0_8_best_afew")
@@ -110,7 +108,7 @@ def hse_logits(imgs):
 
 
 def hse_trials(person):
-    """I compute HSEmotion zero-shot per-trial decisions for one person, with the same mean-logit rule as the DINO heads."""
+    """Average HSEmotion logits across frames to predict one expression per trial."""
     df_c, imgs = crops[person]
     S = hse_logits(imgs)
     face = df_c.loc[df_c.face].reset_index(drop=True)
@@ -128,7 +126,7 @@ def hse_trials(person):
 
 
 def parse_rating(s):
-    """I parse one rating: 'angry' -> ('angry', False); 'sad/neutral' -> ('sad', True); 'neutral?' -> ('neutral', True); blank -> (None, True)."""
+    """Return the first label and an uncertainty flag. A slash, question mark or blank marks a rating as uncertain."""
     s = "" if pd.isna(s) else str(s).strip().lower()
     if not s:
         return None, True
@@ -141,14 +139,14 @@ if "crops" not in globals():
     crops = {}
 if "hse_table" not in globals():
     hse_table = pd.DataFrame(columns=["person", "trial", "prompt", "decision", "correct", "frame_acc", "margin"])
-print("F0 ok | persons with features:", tuple(video), "| HSEmotion:", HSE_OK)
+print("Recordings with cached features:", tuple(video), "| HSEmotion:", HSE_OK)
 
 
 MAKE_RATING_SHEETS = True
-# %% Cell F1: I add P01 and P66 (recording, 8 fps clip, DINO features, crops, HSEmotion) and I make the rating sheets. No model output yet.
+# %% Cell F1: I load the recordings and compute features and reference predictions for P01.
 import matplotlib.pyplot as plt
 
-NEW_PERSONS = ("P01", "P66")
+NEW_PERSONS = ("P01",)
 for pid in NEW_PERSONS:
     if pid not in recordings:
         rec = locate_recording(pid)
@@ -171,7 +169,7 @@ for pid in NEW_PERSONS:
 hse_table.to_csv(PHASE_DIR / "hsemotion_zero_shot.csv", index=False)
 
 if MAKE_RATING_SHEETS:
-    # I make the rating sheets for P01 + P66 together (shuffled, numbered, prompt hidden) and a key CSV with an empty manual1 column.
+    # I shuffle and number the trial images for blind rating and save their prompts in a separate key.
     RATING_SEED = 11
     items = []
     for pid in NEW_PERSONS:
@@ -183,7 +181,7 @@ if MAKE_RATING_SHEETS:
             items.append({"person": pid, "trial": int(t), "prompt": part.prompt.iloc[0], "frames": picks.tolist()})
     perm = np.random.default_rng(RATING_SEED).permutation(len(items))
     key_new = pd.DataFrame([{"item": k + 1, **items[i]} for k, i in enumerate(perm)])
-    key_new.drop(columns="frames").assign(manual1="").to_csv(PHASE_DIR / "rating_key_P01_P66.csv", index=False)
+    key_new.drop(columns="frames").assign(manual1="").to_csv(PHASE_DIR / "rating_key_P01.csv", index=False)
     PER_SHEET = 6
     for s in range(0, len(key_new), PER_SHEET):
         chunk = key_new.iloc[s:s + PER_SHEET]
@@ -195,10 +193,10 @@ if MAKE_RATING_SHEETS:
                 axes[r, c].imshow(imgs[fi]); axes[r, c].set_xticks([]); axes[r, c].set_yticks([])
             axes[r, 0].set_ylabel(f"item {row['item']}", fontsize=13, fontweight="bold")
         fig.suptitle(f"Rate: neutral / happy / sad / surprise / angry / unclear  (a/b = torn, x? = unsure)   sheet {s // PER_SHEET + 1}")
-        plt.tight_layout(); fig.savefig(PHASE_DIR / f"rating_sheet_P01_P66_{s // PER_SHEET + 1}.png", dpi=110); plt.show()
-    print(f"{len(key_new)} items -> fill the manual1 column of {PHASE_DIR / 'rating_key_P01_P66.csv'} (same style as before), "
+        plt.tight_layout(); fig.savefig(PHASE_DIR / f"rating_sheet_P01_{s // PER_SHEET + 1}.png", dpi=110); plt.show()
+    print(f"{len(key_new)} items. Fill the manual1 column of {PHASE_DIR / 'rating_key_P01.csv'}, "
           "then paste both CSVs into RATINGS_TEXT in F2.")
 
 
-    print("\n==== rating_key_P01_P66.csv (copy from here if you prefer) ====")
-    print((PHASE_DIR / "rating_key_P01_P66.csv").read_text())
+    print("\n==== rating_key_P01.csv ====")
+    print((PHASE_DIR / "rating_key_P01.csv").read_text())

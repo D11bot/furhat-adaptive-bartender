@@ -1,0 +1,57 @@
+# I keep recordings, derived images and feature files in the local experiment workspace.
+# To check files for sharing, run python tools/check_privacy.py from arthur-expression.
+
+# Media and recordings
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.avi
+*.m4v
+*.wav
+*.mp3
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.bmp
+*.tif
+*.tiff
+*.webp
+*.svg
+recordings/
+videos/
+crops/
+frames/
+contact_sheets/
+
+# Feature caches, model weights and experiment archives
+*.npy
+*.npz
+*.pt
+*.pth
+*.pkl
+*.joblib
+*.safetensors
+*.onnx
+*.zip
+*.tar
+*.tar.gz
+experiments/working/
+
+# Local recording metadata
+arthur_meeting_*.json
+
+# I keep notebooks for sharing in notebooks/ and clear saved outputs with
+# jupyter nbconvert --clear-output --inplace <file>.ipynb
+*.ipynb
+!notebooks/*.ipynb
+
+# Python and editor files
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+.env
+.DS_Store
+live/models/

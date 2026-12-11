@@ -1,8 +1,6 @@
 # =====================================================================================
-# Arthur, experiment 2. I use one crop function for everything, I cache the features, and I try a neutral calibration.
-# I paste each "# %% Cell" block as its own Kaggle cell. It works in a fresh session
-# (E0 rebuilds the split and loads DINOv3, YuNet and the P02/P03 recordings) and also in a session
-# where my original notebook already ran (then E0 skips what is already loaded).
+# I compare stored and aligned crops, cache DINOv3 features and test neutral calibration.
+# Each cell runs in the same Kaggle session. E0 loads any inputs missing from memory.
 # =====================================================================================
 
 # %% Cell E0: I set up the same split, the backbone, the face detector and the recordings. I skip anything that is already in memory.
@@ -27,7 +25,7 @@ BATCH_SIZE = globals().get("BATCH_SIZE", 16)
 CLASS_NAMES = ["neutral", "happy", "sad", "surprise", "fear", "disgust", "angry"]
 LABELS = list(range(len(CLASS_NAMES)))
 
-# --- Data and split. I copied the logic of my original cell 4 line by line, so the split is exactly the same one. ---
+# I reuse the stratified split from the first experiment.
 if "faces" not in globals() or "train" not in globals():
     from sklearn.model_selection import train_test_split
 
@@ -81,7 +79,7 @@ if "out" not in globals():
     out = Path(tempfile.mkdtemp(prefix="exp2-", dir=OUTPUT_ROOT))
 print("Run directory:", out)
 
-# --- Backbone. I copied the logic of my original cell 7. ---
+# Frozen DINOv3 backbone and image processor.
 if "model" not in globals() or "processor" not in globals():
     import torch
     from transformers import AutoImageProcessor, AutoModel
@@ -107,7 +105,7 @@ if "yunet" not in globals():
     weights = hf_hub_download("opencv/face_detection_yunet", "face_detection_yunet_2023mar.onnx")
     yunet = cv2.FaceDetectorYN.create(weights, "", (320, 320), 0.90)
 
-# --- P02 / P03 recordings. I copied the logic of my original cell 22. ---
+# Recordings and prompt timings for P02 and P03.
 if "recordings" not in globals():
     recordings = {}
     for person in ["P02", "P03"]:
@@ -131,7 +129,7 @@ ALIGN_EYES = True   # I rotate the face so the two eyes are level before I crop.
 
 
 def detect_single(detector, bgr):
-    """I return one YuNet row (x, y, w, h, 5 landmarks, score), or None when there are 0 or more than 1 faces."""
+    """Return a YuNet detection (box, five landmarks and score) for a single face, or None otherwise."""
     h, w = bgr.shape[:2]
     detector.setInputSize((w, h))
     _, dets = detector.detect(bgr)
@@ -141,7 +139,7 @@ def detect_single(detector, bgr):
 
 
 def align_crop(bgr, det, margin=MARGIN, align=ALIGN_EYES):
-    """I cut a square crop centred on the YuNet box, with the eyes levelled, using the same geometry for every source."""
+    """Centre a square crop on the YuNet box and optionally rotate it to level the eyes."""
     x, y, w, h = map(float, det[:4])
     cx, cy = x + w / 2, y + h / 2
     side = max(w, h) * (1 + 2 * margin)
@@ -174,7 +172,7 @@ LAYERS = {"last": None, "blk9": 9}   # None means the final normed output; an in
 
 
 def encode_patch2x2(images, layers=LAYERS):
-    """I return one patch_2x2 vector (4 x hidden) per image for each requested layer, L2-normalised."""
+    """Return an L2-normalised patch_2x2 vector (4 x hidden size) per image and requested layer."""
     batch = processor(images=images, return_tensors="pt").to(device)
     result = {}
     with torch.inference_mode():
@@ -207,7 +205,7 @@ def extract_from_images(images, desc):
 
 
 def load_crops(ids, desc):
-    """I return (stored crops, YuNet re-crops, ids where YuNet failed and I reused the stored crop)."""
+    """Return the stored crops, YuNet crops and IDs that used the stored crop as a fallback."""
     stored, recropped, fallback = [], [], []
     for idx in tqdm(ids, desc=desc):
         path = faces.at[int(idx), "resolved_path"]
@@ -283,10 +281,10 @@ for (crop_name, layer), Xtr in feat_train.items():
 val_table = pd.DataFrame(rows).sort_values("val_macro_f1", ascending=False, kind="stable")
 val_table.to_csv(out / "exp2_validation.csv", index=False)
 display(val_table.round(4))
-# (stored, last, svm) is my run 1 again: same crops, same layer, same head, so it should give about 0.75 / 0.64.
+# The first-run reference used stored crops, final-layer features and an SVM (about 0.75 validation accuracy and 0.64 macro-F1).
 
 
-# %% Cell E4: I extract per-frame features for P02 / P03 with the SAME crop function and I cache them once.
+# %% Cell E4: I extract and cache frame features with the same crop function I used for training.
 VIDEO_DIR = Path("/kaggle/working/arthur_exp2_video"); VIDEO_DIR.mkdir(exist_ok=True)
 SKIP_S = 1.0   # I ignore the first second of every trial, as before.
 
@@ -301,7 +299,7 @@ def clip_8fps(person):
 
 
 def frames_for(person):
-    """I make one metadata row for every frame inside a scored trial window, and features only for frames with exactly one face."""
+    """Record metadata for each frame in a scored window and extract features for frames with one detected face."""
     segs = [s for s in recordings[person]["segments"] if s["prompt"] != "speaking"]
     cap = cv2.VideoCapture(str(clip_8fps(person)))
     fps = cap.get(cv2.CAP_PROP_FPS)
@@ -344,7 +342,7 @@ UNKNOWN_MARGIN = 0.0   # I call a trial "unknown" when the mean top1 minus top2 
 
 
 def decision_scores(head, X):
-    """I return n x 7 scores in CLASS_NAMES order, for either head type."""
+    """Return seven class scores per sample in CLASS_NAMES order."""
     clf = head.steps[-1][1]
     if list(clf.classes_) != LABELS:
         raise ValueError("Unexpected class order.")
@@ -392,7 +390,7 @@ for (crop_name, layer, kind) in heads2:
         parts = []
         for person in video:
             ct = first_neutral_trial(person)
-            # Without calibration I still drop the calibration trial, so both rows score the same 14 trials.
+            # Both conditions use the same 14 evaluation trials.
             d = score_person(person, crop_name, layer, kind, calib_trial=ct if calib else None)
             parts.append(d if calib else d.loc[d.trial != ct])
         d = pd.concat(parts, ignore_index=True)

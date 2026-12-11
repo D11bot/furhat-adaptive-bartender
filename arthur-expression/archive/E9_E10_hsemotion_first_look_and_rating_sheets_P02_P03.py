@@ -1,7 +1,7 @@
-# %% Cell E9: I crop every scored frame (cached in memory) and I use HSEmotion zero-shot as an external rater.
-# I need in memory: E0 (recordings, yunet), E1 (detect_single, align_crop), E4 (clip_8fps, VIDEO_DIR, SKIP_S),
-# E6 (video, CLASS_NAMES, NAME_TO_ID, LABELS, PERSONS). I install once:  !pip -q install hsemotion-onnx onnxruntime
-import urllib.request          # hsemotion_onnx only does `import urllib`, so I import urllib.request first to make it available.
+# %% Cell E9: I cached the scored face crops and compared HSEmotion's zero-shot predictions with the prompts.
+# This cell uses the recordings and YuNet detector from E0, the crop functions from E1, the video from E4
+# and the features and labels from E6. In Kaggle, install the model with !pip -q install hsemotion-onnx onnxruntime.
+import urllib.request          # hsemotion_onnx uses this urllib submodule.
 import cv2
 import numpy as np
 import pandas as pd
@@ -11,7 +11,7 @@ from hsemotion_onnx.facial_emotions import HSEmotionRecognizer
 
 
 def trial_crops(person):
-    """I return all frames inside the scored trial windows as (meta DataFrame, list of PIL crops for the one-face frames)."""
+    """Return metadata for each scored frame and a crop for each frame with one detected face."""
     segs = [s for s in recordings[person]["segments"] if s["prompt"] != "speaking"]
     cap = cv2.VideoCapture(str(clip_8fps(person)))
     fps = cap.get(cv2.CAP_PROP_FPS)
@@ -43,7 +43,7 @@ for person in PERSONS:
         df_c, imgs = trial_crops(person)
         ref = video[person][0]
         if not (df_c.frame.to_numpy() == ref.frame.to_numpy()).all():
-            raise ValueError(f"{person}: frame list differs from E4 - same clip and SKIP_S?")
+            raise ValueError(f"{person}: frame list differs from E4. Check the input clip and SKIP_S.")
         crops[person] = (df_c, imgs)
         print(person, "crops:", len(imgs))
 
@@ -59,7 +59,7 @@ HSE_BATCH = 32 if not isinstance(batch_dim, int) or batch_dim != 1 else 1
 
 
 def hse_logits(imgs):
-    """I return n x 7 logits in CLASS_NAMES order (contempt dropped)."""
+    """Return one row of seven logits per image, in CLASS_NAMES order."""
     out = np.full((len(imgs), len(CLASS_NAMES)), -np.inf, dtype=np.float32)
     for s in range(0, len(imgs), HSE_BATCH):
         arrs = [np.asarray(im.convert("RGB")) for im in imgs[s:s + HSE_BATCH]]
@@ -72,7 +72,7 @@ hse_scores, hse_frame = {}, {}
 
 
 def hse_score_person(person):
-    """I run HSEmotion zero-shot on one person's crops and return per-trial rows. I also store the frame logits / labels / preds."""
+    """Return trial predictions and store the logits, labels and predictions for individual frames."""
     df_c, imgs = crops[person]
     S = hse_logits(imgs)
     face = df_c.loc[df_c.face].reset_index(drop=True)
@@ -103,7 +103,7 @@ display(cm.loc[cm.sum(axis=1) > 0])
 display(hse_table.sort_values(["person", "trial"]))
 
 
-# %% Cell E9b: I add P01 (recording, 8 fps clip, DINO features via the E4 path, crops, HSEmotion). I do NOT train on P01.
+# %% Cell E9b: I prepared P01 as a test recording for this comparison, using the same 8 fps sampling, DINOv3 features and HSEmotion scoring.
 import json, zipfile, tempfile
 
 NEW_PERSON = "P01"
@@ -143,7 +143,7 @@ print(NEW_PERSON, "| trial-window frames:", len(d), "| one face:", int(d.face.su
 print("Persons with crops (rated together in E10):", tuple(crops))
 
 
-# %% Cell E10: I make a blind rating sheet: 3 frames per trial, all trials shuffled and numbered, prompt hidden.
+# %% Cell E10: I sampled three frames per trial, shuffled the trials and labelled each row with an item number for blind rating.
 import matplotlib.pyplot as plt
 
 RATING_SEED = 7
@@ -158,7 +158,7 @@ for person in RATE_PERSONS:
         items.append({"person": person, "trial": int(t), "prompt": part.prompt.iloc[0], "frames": picks.tolist()})
 order = np.random.default_rng(RATING_SEED).permutation(len(items))
 key = pd.DataFrame([{"item": k + 1, **items[i]} for k, i in enumerate(order)])
-key.drop(columns="frames").to_csv(VIDEO_DIR / "rating_key.csv", index=False)      # This is the answer key. I do not look at it while rating.
+key.drop(columns="frames").to_csv(VIDEO_DIR / "rating_key.csv", index=False)      # The key links each item number to its prompt for scoring after rating.
 
 PER_SHEET = 6
 for s in range(0, len(key), PER_SHEET):
@@ -169,22 +169,22 @@ for s in range(0, len(key), PER_SHEET):
         imgs = crops[row["person"]][1]
         for c, fi in enumerate(row["frames"]):
             axes[r, c].imshow(imgs[fi]); axes[r, c].set_xticks([]); axes[r, c].set_yticks([])
-        axes[r, 0].set_ylabel(f"item {row['item']}", fontsize=13, fontweight="bold")   # I show the number only, never the prompt.
+        axes[r, 0].set_ylabel(f"item {row['item']}", fontsize=13, fontweight="bold")
     fig.suptitle(f"Rate each item: neutral / happy / sad / surprise / angry / unclear   (sheet {s // PER_SHEET + 1})")
     plt.tight_layout()
     fig.savefig(VIDEO_DIR / f"rating_sheet_{s // PER_SHEET + 1}.png", dpi=110)
     plt.show()
 
-# Fill-in template: I copy the line below into RATINGS in E10b and I replace every "?" with what I saw.
+# E10b accepts one expression label or "unclear" per item.
 template = ", ".join(f"{i}: \"?\"" for i in key["item"])
-print(f"{len(key)} items from {RATE_PERSONS} - sheets saved to", VIDEO_DIR, "- rate WITHOUT opening rating_key.csv.\n")
+print(f"{len(key)} items from {RATE_PERSONS} - sheets saved to", VIDEO_DIR, "- rate the numbered sheets before opening rating_key.csv.\n")
 print("Copy this into E10b and replace each ? with neutral / happy / sad / surprise / angry / unclear:\n")
 print(f'    "me": {{{template}}},')
 
 
-# %% Cell E10b: I compute the human ceiling and the model accuracy on the human-validated trials.
-# The ratings come from arthur_ratings.xlsx (columns item, rating_me, rating_friend) uploaded to Kaggle
-# (Add Input -> Upload), or from the RATINGS dict below if I find no file.
+# %% Cell E10b: I measured rater agreement with the prompts and model accuracy on the trials that passed the agreement rule.
+# I loaded the blind ratings from arthur_ratings.xlsx (columns item, rating_me and rating_friend).
+# RATINGS also accepts the same labels keyed by item number.
 RATINGS_FILE = None       # An optional explicit path. None means I search /kaggle/input and VIDEO_DIR for arthur_ratings*.xlsx/.csv.
 RATINGS = {"me": {}, "friend": {}}
 
@@ -237,7 +237,7 @@ print("Human-vs-prompt agreement per rater (over the items they rated):",
 print("Valid trials (majority of raters agree with prompt):", int(human.valid.sum()), "/", len(human))
 display(human.groupby(["person", "prompt"]).valid.sum().unstack(fill_value=0))
 
-# I compute the model decisions fresh for every rated person (P01 included; nothing is trained on P01).
+# I scored each rated recording, including P01, with a head fitted on DiffusionFER and with zero-shot HSEmotion.
 head_syn = fit_mixed([], 0, synthetic=True)
 dino_syn = pd.concat([trial_table(p, head_syn)[0] for p in human.person.unique()], ignore_index=True)
 model_cols = {"dino_synthetic": dino_syn[["person", "trial", "decision"]],
@@ -254,12 +254,12 @@ display(pd.DataFrame(rows))
 display(human.sort_values(["person", "trial"]))
 
 
-# %% Cell E11: a PRE-REGISTERED one-shot test on P01. I train on DiffusionFER (+ P03's human-validated trials). I run it once.
-# I need E10b in memory (`human` with the `valid` column) and the E6/E9b objects. I do not edit the configs after seeing results.
+# %% Cell E11: I tested on P01 after fitting one classifier on DiffusionFER and two more with rated trials from P03.
+# This cell uses the trial ratings from E10b and the features from E6 and E9b.
 from sklearn.metrics import confusion_matrix
 
 TRAIN_PERSON, TEST_PERSON = "P03", "P01"
-TRIAL_WEIGHTS_FINAL = (4, 16)                      # I fixed these in advance, on the same scale as E6.
+TRIAL_WEIGHTS_FINAL = (4, 16)                      # Weight per validated P03 trial, on the scale used in E6.
 
 
 def valid_trials(person):
@@ -267,7 +267,7 @@ def valid_trials(person):
 
 
 def fit_with_valid_frames(train_person, trial_weight):
-    """I train on DiffusionFER (weight 1) plus the training person's frames from human-validated trials only (trial_weight per trial)."""
+    """Fit a head with weight 1 per DiffusionFER image and trial_weight shared across each validated trial's frames."""
     X, lab, trials, _ = person_arrays(train_person)
     keep = np.isin(trials, list(valid_trials(train_person)))
     if trial_weight == 0 or not keep.any():

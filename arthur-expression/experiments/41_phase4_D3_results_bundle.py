@@ -1,13 +1,11 @@
 # =====================================================================================
-# Arthur, phase 4 (part D3). (1) I make a P66 happy versus neutral contact sheet, (2) I bundle every D2 result into one
-# folder plus a zip, and I print where to download it. I run this in the same session right after D2 (I use its objects).
+# After D2, I collect the per-trial predictions, class metrics and threshold sweep into one results bundle.
 # =====================================================================================
 import shutil
 import zipfile
 from datetime import datetime
-import matplotlib.pyplot as plt
 
-_need = ["res", "tables", "frame_preds", "prf_report", "crops", "valid_trials", "PHASE_DIR", "LOPO_PERSONS",
+_need = ["res", "tables", "frame_preds", "prf_report", "crops", "valid_trials", "PHASE_DIR", "LOPO_PERSONS", "PERSONS_ALL",
          "M_ZS", "M_ZS5", "M_ZS14", "M_ZS514", "M_CAL", "M_CAL5", "M_SYN", "M_MIX", "M_REAL", "BEST_FOR_TAU"]
 _missing = [n for n in _need if n not in globals()]
 if _missing:
@@ -18,37 +16,7 @@ if OUT.exists():
     shutil.rmtree(OUT)
 OUT.mkdir(parents=True)
 
-# ---------- (1) P66: what do her happy frames look like next to her neutral frames? ----------
-def frames_of(person, prompt, per_trial=3):
-    df_c, imgs = crops[person]
-    face = df_c.loc[df_c.face].reset_index(drop=True)
-    out = []
-    for t, part in face[face.prompt == prompt].groupby("trial", sort=True):
-        pos = part.index.to_numpy()
-        for fi in pos[np.round(np.linspace(0.2, 0.8, per_trial) * (len(pos) - 1)).astype(int)]:
-            out.append((int(t), imgs[fi]))
-    return out
-
-
-SHEET_PERSON = "P66"
-rows_img = [(f"{SHEET_PERSON} happy", frames_of(SHEET_PERSON, "happy")),
-            (f"{SHEET_PERSON} neutral", frames_of(SHEET_PERSON, "neutral")),
-            (f"{SHEET_PERSON} angry", frames_of(SHEET_PERSON, "angry"))]
-ncol = max(len(r[1]) for r in rows_img)
-fig, axes = plt.subplots(len(rows_img), ncol, figsize=(2.0 * ncol, 2.3 * len(rows_img)))
-for r, (title, items) in enumerate(rows_img):
-    for c in range(ncol):
-        ax = axes[r, c]
-        if c < len(items):
-            t, im = items[c]
-            ax.imshow(im); ax.set_title(f"trial {t}", fontsize=8)
-        ax.set_xticks([]); ax.set_yticks([])
-    axes[r, 0].set_ylabel(title, fontsize=10)
-plt.tight_layout()
-fig.savefig(OUT / f"{SHEET_PERSON}_happy_vs_neutral_vs_angry.png", dpi=110)
-plt.show()
-
-# ---------- (2) I bundle the results. ----------
+# ---------- I bundle the results. ----------
 res.to_csv(OUT / "01_summary_all_configs.csv", index=False)
 variants = {"zero_shot": M_ZS, "zero_shot_5cls": M_ZS5, "zero_shot_same14": M_ZS14, "zero_shot_5cls_same14": M_ZS514,
             "neutral_cal": M_CAL, "neutral_cal_5cls": M_CAL5, "recal_synthetic": M_SYN,
@@ -56,7 +24,7 @@ variants = {"zero_shot": M_ZS, "zero_shot_5cls": M_ZS5, "zero_shot_same14": M_ZS
 prf_all = []
 for short, label in variants.items():
     t = prf_report(label); t.insert(0, "model", label); prf_all.append(t.reset_index())
-    per_trial = pd.concat([tables[(label, p)] for p in ("P02", "P03", "P01", "P66") if (label, p) in tables], ignore_index=True)
+    per_trial = pd.concat([tables[(label, p)] for p in PERSONS_ALL if (label, p) in tables], ignore_index=True)
     per_trial.to_csv(OUT / f"per_trial_{short}.csv", index=False)
 pd.concat(prf_all, ignore_index=True).to_csv(OUT / "02_precision_recall_f1_all_models.csv", index=False)
 
@@ -76,21 +44,22 @@ for model_name in res.model.unique():
     totals.append(f"| {model_name} | {ok}/{n} | {ok / max(n, 1):.3f} |")
 summary = f"""# Arthur - Phase 4 results ({datetime.now():%Y-%m-%d %H:%M})
 
-Frame model: HSEmotion enet_b0_8_best_afew (EfficientNet-B0, AffectNet), frozen, ONNX. Crops: YuNet + eye-aligned.
-Decision: mean logits over the trial's one-face frames (first {SKIP_S:.0f} s skipped), argmax; "5 classes" masks fear/disgust.
-Validity: {VALID_RULE} single-rater rule; P03 all valid, P02 excluded (4 strict-valid trials kept as spot check).
+I used YuNet to detect faces, aligned the crops by the eyes and scored them with the frozen HSEmotion EfficientNet-B0 trained on AffectNet.
+I averaged the logits from frames with one face after the first {SKIP_S:.0f} s of each trial. In the five-class setting, I chose the highest score among the five bartender expressions.
+I used trials whose manual rating matched the prompt under the {VALID_RULE} rule.
 
-## Totals over held-out people {LOPO_PERSONS} (valid trials)
-| model | correct | acc |
+## Valid trials for held-out participants {LOPO_PERSONS}
+
+| Model | Correct / total | Accuracy |
 |---|---|---|
 {chr(10).join(totals)}
 
-## Deployment candidate: {BEST_FOR_TAU}
-'unclear' threshold sweep (margin = mean top1 - top2 logit):
+## Unclear decisions with {BEST_FOR_TAU}
+
+The margin is the difference between the two highest trial-averaged logits.
 {tau_df.to_string(index=False)}
 
-Files: 01_summary_all_configs.csv, 02_precision_recall_f1_all_models.csv, 03_unclear_threshold_sweep.csv,
-per_trial_<variant>.csv, {SHEET_PERSON}_happy_vs_neutral_vs_angry.png
+The bundle includes per-trial predictions, per-class scores and the threshold sweep.
 """
 (OUT / "00_summary.md").write_text(summary, encoding="utf-8")
 zip_path = PHASE_DIR / "arthur_phase4_results.zip"
