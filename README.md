@@ -10,6 +10,7 @@ The facial expression module supplies a webcam estimate for the dialogue. Arthur
 |---|---|---|
 | `arthur-expression/` | Dan | facial expression module (`live/arthur_live.py`), experiments, study analysis |
 | `arthur-dialogue/` | Julian, Chu | dialogue manager: state machine S0–S7 after the dialogue script, Furhat, Gemini, drink list |
+| `mood-reco/` | Helmut | mood recognition experiments: DINOv3 with attentive pooling on AffectNet, mood per webcam frame (InsightFace alignment), dataset converters to the YOLO layout |
 
 The dialogue uses Dan's module as it is (`EmotionTracker` in a background thread, `SessionTrajectory`
 for the log), nothing in `arthur-expression/` is changed. See the [dialogue guide](arthur-dialogue/README.md).
