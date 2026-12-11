@@ -189,5 +189,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Arthur: never commit model files or session logs (logs can contain what participants said)
+*.onnx
+arthur-expression/live/models/
+arthur-dialogue/logs/
 *.zip
 *.patch

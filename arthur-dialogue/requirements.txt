@@ -1,0 +1,4 @@
+# dialogue core: standard library only
+furhat-realtime-api>=0.1.3   # --furhat
+google-genai>=1.30           # --llm gemini (response_json_schema)
+pytest                       # tests

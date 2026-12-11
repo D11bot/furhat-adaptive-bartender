@@ -1,0 +1,101 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Arthur: Simulation (keyboard face)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/arthur-dialogue/run_arthur.py",
+      "args": [
+        "--simulate"
+      ],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}/arthur-dialogue"
+    },
+    {
+      "name": "Arthur: Simulation + webcam",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/arthur-dialogue/run_arthur.py",
+      "args": [
+        "--simulate",
+        "--camera",
+        "0"
+      ],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}/arthur-dialogue"
+    },
+    {
+      "name": "Arthur: Simulation baseline (adaptive off)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/arthur-dialogue/run_arthur.py",
+      "args": [
+        "--simulate",
+        "--adaptive",
+        "off"
+      ],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}/arthur-dialogue"
+    },
+    {
+      "name": "Arthur: virtual Furhat (keyboard face)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/arthur-dialogue/run_arthur.py",
+      "args": [
+        "--furhat",
+        "127.0.0.1"
+      ],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}/arthur-dialogue"
+    },
+    {
+      "name": "Arthur: virtual Furhat + webcam",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/arthur-dialogue/run_arthur.py",
+      "args": [
+        "--furhat",
+        "127.0.0.1",
+        "--camera",
+        "0"
+      ],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}/arthur-dialogue"
+    },
+    {
+      "name": "Arthur: virtual Furhat + webcam + Gemini",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/arthur-dialogue/run_arthur.py",
+      "args": [
+        "--furhat",
+        "127.0.0.1",
+        "--camera",
+        "0",
+        "--llm",
+        "gemini"
+      ],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}/arthur-dialogue",
+      "envFile": "${workspaceFolder}/arthur-dialogue/.env"
+    },
+    {
+      "name": "Dan: webcam tracker only",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/arthur-expression/live/arthur_live.py",
+      "args": [
+        "--yunet",
+        "models/face_detection_yunet_2023mar.onnx",
+        "--hse",
+        "models/enet_b0_8_best_afew.onnx",
+        "--camera",
+        "0"
+      ],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}/arthur-expression/live"
+    }
+  ]
+}
