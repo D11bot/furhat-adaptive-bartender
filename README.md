@@ -15,7 +15,8 @@ The facial expression module supplies a webcam estimate for the dialogue. Arthur
 The dialogue uses Dan's module as it is (`EmotionTracker` in a background thread, `SessionTrajectory`
 for the log), nothing in `arthur-expression/` is changed. See the [dialogue guide](arthur-dialogue/README.md).
 
-Quick start (VS Code: F5 and pick a config from `.vscode/launch.json`):
+Quick start (VS Code: F5 and pick a config from `.vscode/launch.json`).
+PyCharm: open the repo folder as a project and pick the same configs from the run dropdown at the top right (they come from `.run/`). From a terminal:
 
 ```bash
 pip install -r arthur-expression/live/requirements.txt -r arthur-dialogue/requirements.txt
