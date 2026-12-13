@@ -24,6 +24,7 @@ import sys
 import threading
 import time
 
+
 from dialogue.config import Config
 from dialogue.events import EventLog
 from dialogue.expression import DEFAULT_HSE, DEFAULT_YUNET, try_arthur_live
